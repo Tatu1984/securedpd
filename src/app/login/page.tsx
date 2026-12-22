@@ -1,345 +1,120 @@
 'use client'
 
-import { Suspense, useState } from 'react'
-import { useRouter, useSearchParams } from 'next/navigation'
-import Link from 'next/link'
+import * as React from 'react'
+import { useRouter } from 'next/navigation'
+import { ArrowRight, Fingerprint, KeyRound, Loader2, Mail, ShieldCheck, Smartphone } from 'lucide-react'
+import { toast } from 'sonner'
+import Aurora from '@/components/reactbits/Aurora'
+import ShinyText from '@/components/reactbits/ShinyText'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
-import { ParkingSquare, Loader2, AlertCircle, Eye, EyeOff } from 'lucide-react'
-
-function LoginForm() {
-  const router = useRouter()
-  const searchParams = useSearchParams()
-  const rawRedirect = searchParams.get('from') || '/dashboard'
-  const verified = searchParams.get('verified')
-  // Prevent open redirect: only allow relative paths, block protocol-relative URLs
-  const redirectTo = rawRedirect.startsWith('/') && !rawRedirect.includes('://') ? rawRedirect : '/dashboard'
-
-  const urlError = searchParams.get('error')
-
-  const [email, setEmail] = useState('')
-  const [password, setPassword] = useState('')
-  const [showPassword, setShowPassword] = useState(false)
-  const [isLoading, setIsLoading] = useState(false)
-  const [error, setError] = useState<string | null>(urlError)
-
-  // 2FA state
-  const [requires2FA, setRequires2FA] = useState(false)
-  const [tempToken, setTempToken] = useState('')
-  const [twoFactorCode, setTwoFactorCode] = useState('')
-
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault()
-    setError(null)
-    setIsLoading(true)
-
-    try {
-      const response = await fetch('/api/auth/login', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ email, password }),
-      })
-
-      // Handle empty response
-      const text = await response.text()
-      if (!text) {
-        throw new Error('Server returned empty response')
-      }
-
-      let data
-      try {
-        data = JSON.parse(text)
-      } catch {
-        throw new Error('Invalid response from server')
-      }
-
-      if (!response.ok) {
-        throw new Error(data.error || 'Login failed')
-      }
-
-      // Check if 2FA is required
-      if (data.data?.requiresTwoFactor) {
-        setTempToken(data.data.tempToken)
-        setRequires2FA(true)
-        return
-      }
-
-      router.push(redirectTo)
-      router.refresh()
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'An unexpected error occurred')
-    } finally {
-      setIsLoading(false)
-    }
-  }
-
-  async function handle2FASubmit(e: React.FormEvent) {
-    e.preventDefault()
-    setError(null)
-    setIsLoading(true)
-
-    try {
-      const response = await fetch('/api/auth/2fa/challenge', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tempToken, code: twoFactorCode }),
-      })
-
-      const data = await response.json()
-
-      if (!response.ok) {
-        throw new Error(data.error || 'Verification failed')
-      }
-
-      router.push(redirectTo)
-      router.refresh()
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'An unexpected error occurred')
-    } finally {
-      setIsLoading(false)
-    }
-  }
-
-  function fillDemoCredentials() {
-    setEmail('admin@demo.sparking.io')
-    setPassword('demo123')
-  }
-
-  if (requires2FA) {
-    return (
-      <Card className="w-full max-w-md border-border/50 shadow-xl shadow-black/5 dark:shadow-black/20">
-        <CardHeader className="text-center pb-4">
-          <CardTitle className="text-2xl font-bold">Two-Factor Authentication</CardTitle>
-          <CardDescription className="text-base">
-            Enter the 6-digit code from your authenticator app, or use a backup code.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <form onSubmit={handle2FASubmit} className="space-y-4">
-            {error && (
-              <div className="flex items-center gap-2 rounded-lg border border-destructive/50 bg-destructive/10 p-3 text-sm text-destructive">
-                <AlertCircle className="h-4 w-4 shrink-0" />
-                <span>{error}</span>
-              </div>
-            )}
-            <div className="space-y-2">
-              <Label htmlFor="totp-code">Verification Code</Label>
-              <Input
-                id="totp-code"
-                type="text"
-                inputMode="numeric"
-                placeholder="000000 or backup code"
-                value={twoFactorCode}
-                onChange={(e) => setTwoFactorCode(e.target.value)}
-                required
-                autoFocus
-                disabled={isLoading}
-                className="h-10 text-center text-lg tracking-widest"
-              />
-            </div>
-            <Button type="submit" className="w-full h-10 bg-gradient-to-r from-blue-600 to-cyan-500 text-white font-semibold" disabled={isLoading}>
-              {isLoading ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  Verifying...
-                </>
-              ) : (
-                'Verify'
-              )}
-            </Button>
-            <Button type="button" variant="ghost" className="w-full" onClick={() => { setRequires2FA(false); setTwoFactorCode(''); setError(null) }}>
-              Back to login
-            </Button>
-          </form>
-        </CardContent>
-      </Card>
-    )
-  }
-
-  return (
-    <Card className="w-full max-w-md border-border/50 shadow-xl shadow-black/5 dark:shadow-black/20">
-      <CardHeader className="text-center pb-4">
-        <CardTitle className="text-2xl font-bold">Welcome back</CardTitle>
-        <CardDescription className="text-base">
-          Sign in to your account to access the dashboard
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        <form onSubmit={handleSubmit} className="space-y-4">
-          {verified && (
-            <div className="flex items-center gap-2 rounded-lg border border-green-500/50 bg-green-500/10 p-3 text-sm text-green-700 dark:text-green-400">
-              <span>Email verified successfully! You can now sign in.</span>
-            </div>
-          )}
-          {error && (
-            <div className="flex items-center gap-2 rounded-lg border border-destructive/50 bg-destructive/10 p-3 text-sm text-destructive">
-              <AlertCircle className="h-4 w-4 shrink-0" />
-              <span>{error}</span>
-            </div>
-          )}
-
-          <div className="space-y-2">
-            <Label htmlFor="email">Email</Label>
-            <Input
-              id="email"
-              type="email"
-              placeholder="you@example.com"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              required
-              autoComplete="email"
-              disabled={isLoading}
-              className="h-10"
-            />
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="password">Password</Label>
-            <div className="relative">
-              <Input
-                id="password"
-                type={showPassword ? 'text' : 'password'}
-                placeholder="Enter your password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
-                autoComplete="current-password"
-                disabled={isLoading}
-                className="h-10 pr-10"
-              />
-              <button
-                type="button"
-                onClick={() => setShowPassword(!showPassword)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
-                tabIndex={-1}
-              >
-                {showPassword ? (
-                  <EyeOff className="h-4 w-4" />
-                ) : (
-                  <Eye className="h-4 w-4" />
-                )}
-              </button>
-            </div>
-          </div>
-
-          <Button type="submit" className="w-full h-10 bg-gradient-to-r from-blue-600 to-cyan-500 text-white font-semibold shadow-lg shadow-blue-500/25 hover:shadow-blue-500/40 hover:brightness-110 border-0" disabled={isLoading}>
-            {isLoading ? (
-              <>
-                <Loader2 className="h-4 w-4 animate-spin" />
-                Signing in...
-              </>
-            ) : (
-              'Sign in'
-            )}
-          </Button>
-        </form>
-      </CardContent>
-      <CardFooter className="flex flex-col gap-4">
-        {/* Demo Credentials */}
-        <div className="w-full rounded-xl border border-border/50 bg-muted/30 p-3">
-          <div className="mb-2 text-xs font-medium text-muted-foreground">Demo Credentials</div>
-          <div className="flex items-center justify-between">
-            <div className="text-xs text-muted-foreground">
-              <div><span className="font-medium">Email:</span> admin@demo.sparking.io</div>
-              <div><span className="font-medium">Password:</span> demo123</div>
-            </div>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={fillDemoCredentials}
-              className="rounded-lg"
-            >
-              Use Demo
-            </Button>
-          </div>
-        </div>
-
-        <div className="text-center text-sm text-muted-foreground">
-          <Link
-            href="/forgot-password"
-            className="hover:text-foreground hover:underline transition-colors"
-          >
-            Forgot your password?
-          </Link>
-        </div>
-        <div className="text-center text-sm text-muted-foreground">
-          Don&apos;t have an account?{' '}
-          <Link
-            href="/register"
-            className="font-medium text-blue-600 dark:text-blue-400 hover:underline"
-          >
-            Sign up
-          </Link>
-        </div>
-      </CardFooter>
-    </Card>
-  )
-}
-
-function LoginFormSkeleton() {
-  return (
-    <Card className="w-full max-w-md border-border/50 shadow-xl">
-      <CardHeader className="text-center">
-        <CardTitle className="text-2xl">Welcome back</CardTitle>
-        <CardDescription>
-          Sign in to your account to access the dashboard
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        <div className="space-y-4">
-          <div className="space-y-2">
-            <div className="h-4 w-12 rounded bg-muted animate-pulse" />
-            <div className="h-10 w-full rounded-md bg-muted animate-pulse" />
-          </div>
-          <div className="space-y-2">
-            <div className="h-4 w-16 rounded bg-muted animate-pulse" />
-            <div className="h-10 w-full rounded-md bg-muted animate-pulse" />
-          </div>
-          <div className="h-10 w-full rounded-md bg-muted animate-pulse" />
-        </div>
-      </CardContent>
-    </Card>
-  )
-}
+import { useStore, ROLE_LABEL } from '@/securedpd/data/store'
+import { homeFor } from '@/securedpd/nav/nav'
+import { Avatar } from '@/securedpd/ui/kit'
+import { DialogHost, openCustom } from '@/securedpd/ui/dialogs'
+import { Splash } from '@/securedpd/ui/shell/console-shell'
+import { DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Brand } from '@/securedpd/ui/shell/sidebar'
+import { cn } from '@/lib/utils'
 
 export default function LoginPage() {
+  const hydrated = useStore((s) => s.hydrated)
+  const personas = useStore((s) => s.personas)
+  const signIn = useStore((s) => s.signIn)
+  const router = useRouter()
+  const [selected, setSelected] = React.useState('p-cso')
+  const [email, setEmail] = React.useState('')
+  const [stage, setStage] = React.useState<'idle' | 'approve' | 'done'>('idle')
+
+  if (!hydrated || !personas.length) return <Splash />
+  const p = personas.find((x) => x.id === selected)!
+
+  const go = (id: string) => {
+    const persona = personas.find((x) => x.id === id)!
+    setStage('approve')
+    setTimeout(() => {
+      signIn(id)
+      setStage('done')
+      toast.success(`Welcome, ${persona.name.split(' ')[0]}`, { description: `Signed in from ${persona.ip} · ${persona.device.label} · recorded in the audit trail` })
+      router.push(homeFor(persona.role))
+    }, 1400)
+  }
+
+  const emailSignIn = (e: React.FormEvent) => {
+    e.preventDefault()
+    const match = personas.find((x) => `${x.name.toLowerCase().replace(' ', '.')}@hqcampus.in` === email.trim().toLowerCase())
+    if (!match) {
+      toast.error('No account for that email', { description: 'Use a demo persona below, e.g. sudipto.mitra@hqcampus.in' })
+      return
+    }
+    setSelected(match.id)
+    go(match.id)
+  }
+
   return (
-    <div className="flex min-h-screen flex-col bg-background">
-      {/* Header */}
-      <header className="sticky top-0 z-50 w-full border-b border-border/40 bg-background/80 backdrop-blur-xl">
-        <div className="container flex h-16 items-center justify-between">
-          <Link href="/" className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-blue-600 to-cyan-500 text-white shadow-lg shadow-blue-500/25">
-              <ParkingSquare className="h-5 w-5" />
+    <div className="dark relative min-h-screen overflow-hidden bg-[#05070d] text-foreground">
+      <div className="absolute inset-0 opacity-70"><Aurora colorStops={['#7c5cff', '#22d3ee', '#f58232']} amplitude={1.1} blend={0.6} speed={0.6} /></div>
+      <div className="grid-bg" />
+      <div className="relative z-10 mx-auto grid min-h-screen max-w-6xl items-center gap-10 px-6 py-10 lg:grid-cols-[1.1fr_1fr]">
+        <div>
+          <Brand />
+          <h1 className="mt-6 text-4xl font-semibold tracking-[-0.03em] text-white md:text-5xl">
+            <ShinyText text="Integrated Institutional Security" speed={3} color="#e2e8f0" shineColor="#c4b5fd" />
+          </h1>
+          <p className="mt-4 max-w-lg text-[15px] leading-relaxed text-slate-300">One platform for identity, biometrics, vehicles, zones, CCTV, visitors, emergencies and complete user accountability — who did what, where, from which device.</p>
+          <div className="mt-8 grid max-w-lg grid-cols-3 gap-3 text-xs text-slate-300">
+            {[[ShieldCheck, 'Device-bound credentials'], [Fingerprint, 'Face + liveness'], [KeyRound, 'Tamper-evident audit']].map(([I, t], k) => {
+              const Icon = I as typeof ShieldCheck
+              return <div key={k} className="glass rounded-xl p-3"><Icon className="mb-2 size-4 text-violet-300" />{t as string}</div>
+            })}
+          </div>
+        </div>
+
+        <div className="glass rounded-3xl p-6 md:p-7">
+          {stage === 'approve' ? (
+            <div className="flex flex-col items-center py-10 text-center">
+              <div className="relative grid size-20 place-items-center rounded-3xl bg-violet-500/15 text-violet-300"><Smartphone className="size-9" /><span className="absolute -right-1 -bottom-1 grid size-7 place-items-center rounded-full bg-[#05070d]"><Loader2 className="size-4 animate-spin text-emerald-300" /></span></div>
+              <div className="mt-5 text-lg font-semibold">Approve on your phone</div>
+              <p className="mt-1 max-w-xs text-sm text-muted-foreground">We sent a sign-in request to {p.name.split(' ')[0]}&apos;s bound device. Confirm with Face ID / fingerprint.</p>
+              <div className="mono mt-4 text-xs text-muted-foreground">{p.ip} · {p.device.label}</div>
             </div>
-            <span className="text-xl font-bold tracking-tight">Sparking</span>
-          </Link>
+          ) : (
+            <>
+              <div className="text-xl font-semibold">Sign in</div>
+              <p className="mt-1 text-sm text-muted-foreground">Passwordless: approve on your bound phone or use a passkey.</p>
+              <form onSubmit={emailSignIn} className="mt-5 space-y-2">
+                <Label htmlFor="email">Work email</Label>
+                <div className="flex gap-2">
+                  <div className="relative flex-1"><Mail className="absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" /><Input id="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@hqcampus.in" className="h-10 pl-9" /></div>
+                  <Button type="submit" className="h-10">Continue<ArrowRight className="size-4" /></Button>
+                </div>
+              </form>
+              <div className="my-5 flex items-center gap-3 text-[11px] tracking-wider text-muted-foreground uppercase"><span className="h-px flex-1 bg-border" />or choose a demo persona<span className="h-px flex-1 bg-border" /></div>
+              <div className="grid max-h-[300px] gap-1.5 overflow-y-auto pr-1 scrollbar-thin sm:grid-cols-2">
+                {personas.map((x) => (
+                  <button key={x.id} onClick={() => setSelected(x.id)} onDoubleClick={() => go(x.id)} className={cn('flex items-center gap-2.5 rounded-xl border p-2 text-left transition', selected === x.id ? 'border-violet-400/60 bg-violet-500/15' : 'border-transparent hover:bg-white/5')}>
+                    <Avatar name={x.name} size={30} />
+                    <span className="min-w-0"><span className="block truncate text-[13px] font-semibold">{x.name}</span><span className="block truncate text-[11px] text-muted-foreground">{ROLE_LABEL[x.role]}</span></span>
+                  </button>
+                ))}
+              </div>
+              <Button className="mt-4 h-11 w-full text-[15px]" onClick={() => go(selected)}><Fingerprint className="size-4" />Sign in as {p.name}</Button>
+              <div className="mt-3 flex items-center justify-between text-xs text-muted-foreground">
+                <button className="hover:text-foreground" onClick={() => openCustom((close) => (
+                  <DialogContent>
+                    <DialogHeader><DialogTitle>Can&apos;t sign in?</DialogTitle><DialogDescription>SecuredPD has no passwords to reset. If your phone is lost or replaced, your administrator issues a new one-time binding code.</DialogDescription></DialogHeader>
+                    <ol className="list-decimal space-y-1 pl-5 text-sm text-muted-foreground"><li>Report the lost phone to Security (it is revoked immediately).</li><li>Ask an Institutional Administrator for a binding code.</li><li>Install the SecuredPD app on the new phone and enter the code.</li></ol>
+                    <DialogFooter><Button onClick={() => { toast.success('Help request sent to Security', { description: 'The desk will contact you shortly' }); close() }}>Contact Security desk</Button></DialogFooter>
+                  </DialogContent>
+                ))}>Lost your phone?</button>
+                <span className="mono">{p.ip}</span>
+              </div>
+            </>
+          )}
         </div>
-      </header>
-
-      {/* Login Form */}
-      <main className="relative flex flex-1 items-center justify-center p-4">
-        {/* Background decoration */}
-        <div className="pointer-events-none absolute inset-0 -z-10">
-          <div className="absolute -top-40 right-0 h-[500px] w-[500px] rounded-full bg-blue-500/5 blur-3xl" />
-          <div className="absolute -bottom-40 left-0 h-[400px] w-[400px] rounded-full bg-cyan-500/5 blur-3xl" />
-        </div>
-        <Suspense fallback={<LoginFormSkeleton />}>
-          <LoginForm />
-        </Suspense>
-      </main>
-
-      {/* Footer */}
-      <footer className="border-t py-6">
-        <div className="container text-center text-sm text-muted-foreground">
-          &copy; {new Date().getFullYear()} Infinititech Partners. All rights reserved.
-        </div>
-      </footer>
+      </div>
+      <DialogHost />
     </div>
   )
 }

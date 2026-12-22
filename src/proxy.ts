@@ -56,8 +56,9 @@ function checkEdgeRateLimit(identifier: string): { limited: boolean; remaining: 
 }
 
 // Protected routes that require authentication
-const PROTECTED_ROUTES = ['/dashboard', '/kiosk/gate']
-const PUBLIC_ROUTES = ['/login', '/register', '/forgot-password', '/api/auth/login', '/api/auth/register']
+// Stage 1 (UI build): console pages use the in-browser demo session, so no page is server-protected yet.
+const PROTECTED_ROUTES: string[] = []
+const PUBLIC_ROUTES = ['/login', '/api/auth/login', '/api/auth/register']
 // Note: /api/edge/ingest and /api/realtime self-authenticate (edge: per-camera
 // Bearer token on upload + credential-free HLS playback; realtime: detection API
 // key), so they bypass session auth here — same pattern as /api/payments/webhook.
@@ -132,27 +133,10 @@ const CSRF_EXEMPT_ROUTES = [
   '/api/edge/ingest/', // machine-to-machine, token-authed (no browser CSRF context)
 ]
 
-/** kiosk.<domain> in production, port 3001 when running locally. */
-export function isKioskHost(host: string): boolean {
-  return host.startsWith('kiosk.') || host.endsWith(':3001')
-}
 
 export async function proxy(request: NextRequest) {
   const { pathname, searchParams } = request.nextUrl
   const method = request.method
-
-  // The kiosk has its own address (kiosk.<domain>, or port 3001 locally):
-  // its root opens the kiosk gate.
-  // The kiosk issues real tickets, so it needs a signed-in operator.
-  if (pathname === '/' && isKioskHost(request.headers.get('host') ?? request.nextUrl.host)) {
-    const { authenticated } = await verifyAuth(request)
-    if (!authenticated) {
-      const loginUrl = new URL('/login', request.url)
-      loginUrl.searchParams.set('from', '/')
-      return NextResponse.redirect(loginUrl)
-    }
-    return NextResponse.rewrite(new URL('/kiosk/gate', request.url))
-  }
 
   // Handle CORS preflight requests
   if (method === 'OPTIONS') {
@@ -240,7 +224,7 @@ export async function proxy(request: NextRequest) {
     if (authenticated) {
       // Send them where they were going (same-site paths only), else the dashboard.
       const from = searchParams.get('from')
-      const target = from && from.startsWith('/') && !from.startsWith('//') && !from.includes('://') ? from : '/dashboard'
+      const target = from && from.startsWith('/') && !from.startsWith('//') && !from.includes('://') ? from : '/command-centre'
       return NextResponse.redirect(new URL(target, request.url))
     }
   }

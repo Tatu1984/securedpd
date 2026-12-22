@@ -22,12 +22,12 @@ export function Providers({ children }: { children: React.ReactNode }) {
     <QueryClientProvider client={queryClient}>
       <ThemeProvider
         attribute="class"
-        defaultTheme="system"
-        enableSystem
+        defaultTheme="light"
+        enableSystem={false}
         disableTransitionOnChange
       >
         {children}
-        <Toaster position="top-right" richColors />
+        <Toaster position="bottom-right" closeButton toastOptions={{ classNames: { toast: '!rounded-2xl !border !shadow-xl backdrop-blur-xl' } }} />
       </ThemeProvider>
     </QueryClientProvider>
   )

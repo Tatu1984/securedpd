@@ -14,9 +14,8 @@ const geistMono = Geist_Mono({
 })
 
 export const metadata: Metadata = {
-  title: 'Sparking - Smart Parking Management System',
-  description: 'AI-Powered Smart Parking Management System with real-time slot detection and intelligent allocation',
-  keywords: ['parking', 'smart parking', 'AI', 'vehicle detection', 'parking management'],
+  title: 'SecuredPD — Integrated Institutional Security',
+  description: 'Integrated Institutional Security & Access Management Platform by Infinititech',
 }
 
 export default function RootLayout({
