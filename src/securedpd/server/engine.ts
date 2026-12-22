@@ -17,6 +17,7 @@ import '../services/audit-admin'
 import '../services/misc'
 import '../services/floorplans'
 import '../services/jobs'
+import '../services/ingest'
 import '../sim/engine'
 
 type Mem = { loaded: Loaded | null; version: number; tombstones: { collection: string; id: string; ver: number }[]; queue: Promise<unknown> }

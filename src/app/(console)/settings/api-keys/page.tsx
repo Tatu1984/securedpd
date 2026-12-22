@@ -12,7 +12,8 @@ import type { ApiKey } from '@/securedpd/data/types'
 import { DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { toast } from 'sonner'
 
-const SCOPES = ['employees:read', 'employees:write', 'departments:write', 'audit:read', 'events:read', 'cameras:read', 'visitors:write', 'vehicles:read', 'access:decide']
+// Scopes the API enforces (see /api/v1/ingest and /api/v1/export).
+const SCOPES = ['gates:write', 'access:decide', 'cameras:write', 'employees:write', 'audit:read']
 
 export default function ApiKeys() {
   const keys = useDB((d) => d.apiKeys.filter((k) => !k.deletedAt))

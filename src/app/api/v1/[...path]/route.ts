@@ -6,6 +6,7 @@ import { readDeviceToken, storeBindingCode, checkBindingCode, storeDeviceKey, is
 import { startLogin, collect, pendingFor, decide, findAccount } from '@/securedpd/server/login-requests'
 import { filterPayload, consoleAllowedFrom, type Viewer } from '@/securedpd/server/policy'
 import { rateLimit } from '@/securedpd/server/secrets'
+import { storeApiKey } from '@/securedpd/server/api-keys'
 import { action } from '@/securedpd/data/action'
 import { recordAudit } from '@/securedpd/data/store'
 import type { DBState, Device } from '@/securedpd/data/types'
@@ -235,6 +236,8 @@ export async function POST(req: NextRequest, { params }: Ctx) {
       const payload = await visible(executed.payload, await viewerOf(c.pid, c.kind === 'device'))
       // Binding codes are shown to the administrator once; only a salted hash is kept, outside the shared state.
       if (name === 'people.issueBindingCode') await storeBindingCode(String(args[0]), String((result as { code: string }).code), personaOf(c.pid)?.name ?? c.pid)
+      // API keys likewise: the secret goes back to the creator once; only its hash is kept.
+      if (name === 'ops.createApiKey') await storeApiKey(String((result as { secret: string }).secret), String((result as { key: { id: string } }).key.id))
       return NextResponse.json({ result: result ?? null, ...payload })
     }
     if (path === 'admin/reset') {

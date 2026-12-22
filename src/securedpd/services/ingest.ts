@@ -1,0 +1,109 @@
+// Events from devices and connected systems (cameras, gates, door controllers, HRMS), received through
+// /api/v1/ingest with a scoped API key. They run as the system, named after the key that sent them.
+import { action } from '../data/action'
+import { db, insert, notify, nowIso, patch, recordAudit, uid } from '../data/store'
+import { ValidationError } from '../data/errors'
+import type { CameraStatus, Employee, EmployeeStatus } from '../data/types'
+import { placeInZone } from '../data/floorplans'
+import { stepInside } from '../data/geometry'
+import { raiseIncident } from './incidents'
+import { createEmployee, setEmployeeStatus } from './people'
+
+const MIN = 60_000
+
+/** A face seen by a camera: the person's location becomes "detected" near that camera (CCTV-002/003/005, LOC). */
+export const faceSighting = action('ingest.faceSighting', function faceSighting(v: { cameraId: string; personId: string | null; confidence: number }) {
+  const d = db()
+  const cam = d.cameras.find((c) => c.id === v.cameraId && !c.deletedAt)
+  if (!cam || !cam.zoneId) throw new ValidationError('Unknown camera, or the camera has no zone')
+  const zone = d.zones.find((z) => z.id === cam.zoneId)!
+  const now = nowIso()
+  patch('cameras', cam.id, { lastFrameAt: now }, { type: 'camera', silent: true })
+  const threshold = d.settings.thresholds.faceMatch
+  const known = v.personId ? d.employees.find((e) => e.id === v.personId && !e.deletedAt) : undefined
+  if (known && v.confidence >= threshold) {
+    const near = cam.pos && zone.shape?.length ? stepInside(cam.pos, zone.shape, 3) : null
+    const pos = near ? { x: near[0], y: near[1], accuracy: 2 } : placeInZone(zone, 'detected', 'Face camera', d.accessPoints)
+    const p = d.presence.find((x) => x.personId === known.id)
+    if (p) patch('presence', p.id, { zoneId: zone.id, at: now, confidence: 'detected', source: 'Face camera', ...pos }, { type: 'presence', silent: true })
+    else insert('presence', { id: uid('pr'), createdAt: now, updatedAt: now, personId: known.id, visitId: null, zoneId: zone.id, at: now, confidence: 'detected', source: 'Face camera', ...pos }, { type: 'presence', label: `${known.name} seen in ${zone.name}`, action: 'PRESENCE' })
+    // Seen in a zone they may not enter: an unauthorised-presence incident (ZAC-006 / ALT-002).
+    const allowed = known.clearance === 'high_security' || (known.clearance === 'restricted' && zone.classification !== 'high_security') || zone.classification === 'general' || zone.classification === 'private'
+    if (!allowed) return { result: 'unauthorised', incident: openOnce(cam.id, zone.id, `${known.name} in ${zone.name} without clearance`, 'restricted_zone', [known.id]) }
+    return { result: 'located', personId: known.id, zone: zone.name }
+  }
+  // An unknown (or low-confidence) face in a restricted area is an incident; in general areas it is only logged.
+  if (zone.classification === 'restricted' || zone.classification === 'high_security') {
+    return { result: 'unknown', incident: openOnce(cam.id, zone.id, `Unknown person in ${zone.name}`, 'unknown_person', []) }
+  }
+  recordAudit({ action: 'UNKNOWN_FACE_SEEN', entity: { type: 'camera', id: cam.id, label: cam.name }, reason: `Confidence ${v.confidence.toFixed(2)} below ${threshold} in ${zone.name}` })
+  return { result: 'unknown' }
+})
+
+/** One incident per camera and kind within 5 minutes, so a person standing in view does not raise dozens. */
+function openOnce(cameraId: string, zoneId: string, title: string, type: 'unknown_person' | 'restricted_zone', personIds: string[]) {
+  const recent = db().incidents.find((i) => i.cameraId === cameraId && i.type === type && Date.now() - new Date(i.createdAt).getTime() < 5 * MIN)
+  if (recent) return recent.id
+  const zone = db().zones.find((z) => z.id === zoneId)
+  return raiseIncident({ title, description: `Reported by camera ${cameraId}${zone ? ` in ${zone.name}` : ''}.`, type, severity: zone?.classification === 'high_security' ? 'critical' : 'high', zoneId, cameraId, personIds, source: 'Face recognition' }).id
+}
+
+const CAM_STATUS: CameraStatus[] = ['online', 'offline', 'degraded', 'obstructed']
+/** Camera health from the VMS or edge agent (CCTV-006, PLT-004): changes are audited and alert security. */
+export const cameraHealth = action('ingest.cameraHealth', function cameraHealth(v: { cameraId: string; status: CameraStatus; reason?: string }) {
+  const cam = db().cameras.find((c) => c.id === v.cameraId && !c.deletedAt)
+  if (!cam) throw new ValidationError('Unknown camera')
+  if (!CAM_STATUS.includes(v.status)) throw new ValidationError(`Status must be one of ${CAM_STATUS.join(', ')}`)
+  const now = nowIso()
+  if (cam.status === v.status) {
+    if (v.status === 'online') patch('cameras', cam.id, { lastFrameAt: now }, { type: 'camera', silent: true })
+    return { changed: false }
+  }
+  patch('cameras', cam.id, { status: v.status, statusReason: v.reason ?? undefined, ...(v.status === 'online' ? { lastFrameAt: now } : {}) }, { type: 'camera', action: v.status === 'online' ? 'CAMERA_RECOVERED' : 'CAMERA_FAULT', reason: v.reason ?? v.status })
+  if (v.status !== 'online') notify({ title: v.status === 'obstructed' ? 'Camera obstructed' : `Camera ${v.status}`, body: `${cam.name}${v.reason ? ` — ${v.reason}` : ''}`, kind: 'system', href: `/cameras/${cam.id}`, forRoles: ['cso', 'security_supervisor', 'security_officer'] })
+  return { changed: true }
+})
+
+export interface HrmsRow { empId: string; name: string; email: string; phone?: string; departmentCode: string; designation: string; status?: EmployeeStatus; managerEmpId?: string | null }
+/**
+ * Employees from the HRMS (PLT-003). New people are created with the basic 'employee' role (platform roles are
+ * managed in SecuredPD); changes are applied field by field; leavers are terminated, which revokes their phones
+ * and ends their sessions at once (IAM-005).
+ */
+export const hrmsUpsert = action('ingest.hrmsUpsert', function hrmsUpsert(rows: HrmsRow[]) {
+  const d = db()
+  const out = { created: 0, updated: 0, terminated: 0, unchanged: 0, errors: [] as { empId: string; error: string }[] }
+  for (const r of rows) {
+    try {
+      const dep = d.departments.find((x) => !x.deletedAt && x.code.toLowerCase() === r.departmentCode.trim().toLowerCase())
+      if (!dep) throw new ValidationError(`Unknown department code ${r.departmentCode}`)
+      const existing = db().employees.find((e) => !e.deletedAt && e.empId.toLowerCase() === r.empId.trim().toLowerCase())
+      const managerId = r.managerEmpId ? db().employees.find((e) => e.empId.toLowerCase() === r.managerEmpId!.toLowerCase())?.id ?? null : null
+      if (!existing) {
+        if (r.status === 'terminated') { out.unchanged++; continue }
+        createEmployee({ empId: r.empId, name: r.name, email: r.email, phone: r.phone ?? '', departmentId: dep.id, designation: r.designation, managerId, role: 'employee', clearance: 'general', joinedAt: '' })
+        out.created++
+        continue
+      }
+      const want: Partial<Employee> = { name: r.name.trim(), email: r.email.trim().toLowerCase(), departmentId: dep.id, designation: r.designation.trim(), ...(r.phone !== undefined ? { phone: r.phone.trim() } : {}), ...(r.managerEmpId !== undefined ? { managerId } : {}) }
+      const changed = Object.fromEntries(Object.entries(want).filter(([k, v]) => (existing as unknown as Record<string, unknown>)[k] !== v))
+      if (Object.keys(changed).length) { patch('employees', existing.id, changed, { type: 'employee', action: 'HRMS_UPDATE', reason: 'Synchronised from HRMS' }); out.updated++ }
+      if (r.status && r.status !== existing.status) {
+        setEmployeeStatus(existing.id, r.status, r.status === 'active' ? 'Reactivated in HRMS' : `Marked ${r.status.replace('_', ' ')} in HRMS`)
+        if (r.status === 'terminated') out.terminated++
+        else if (!Object.keys(changed).length) out.updated++
+      } else if (!Object.keys(changed).length) out.unchanged++
+    } catch (e) {
+      out.errors.push({ empId: r.empId, error: (e as Error).message })
+    }
+  }
+  recordAudit({ action: 'HRMS_SYNC', entity: { type: 'integration', id: 'hrms', label: 'HRMS synchronisation' }, changes: [{ field: 'employees', before: `${rows.length} rows received`, after: `${out.created} created, ${out.updated} updated, ${out.terminated} terminated, ${out.errors.length} rejected` }] })
+  return out
+})
+
+/** Marks when an API key was last used (at most once a minute). */
+export const keyUsed = action('ingest.keyUsed', function keyUsed(keyId: string) {
+  const k = db().apiKeys.find((x) => x.id === keyId)
+  if (k && (!k.lastUsed || Date.now() - new Date(k.lastUsed).getTime() > MIN)) patch('apiKeys', keyId, { lastUsed: nowIso() }, { type: 'api_key', silent: true })
+  return true
+})

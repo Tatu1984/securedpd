@@ -1,0 +1,46 @@
+import { NextResponse, type NextRequest } from 'next/server'
+import { readState, execute } from '@/securedpd/server/engine'
+import { contextFor, errorResponse } from '@/securedpd/server/http'
+import { requireApiKey } from '@/securedpd/server/api-keys'
+import type { AuditRecord } from '@/securedpd/data/types'
+
+export const runtime = 'nodejs'
+export const dynamic = 'force-dynamic'
+
+// SIEM feed (AUD-013): audit records after a sequence number, oldest first, with their hash-chain fields so
+// the receiver can verify nothing was altered or left out. JSON (default) or CEF lines (?format=cef).
+
+const cefEsc = (s: unknown, header = false) => String(s ?? '').replace(/\\/g, '\\\\').replace(header ? /\|/g : /=/g, header ? '\\|' : '\\=').replace(/[\r\n]+/g, ' ')
+const SEV: Record<string, number> = { denied: 6, failure: 7, success: 3 }
+
+function cef(a: AuditRecord) {
+  const ext = {
+    rt: new Date(a.at).getTime(), suser: a.actor.name, suid: a.actor.id, spriv: a.actor.role, src: a.ip, outcome: a.result,
+    cs1Label: 'entityType', cs1: a.entity.type, cs2Label: 'entityId', cs2: a.entity.id, cs3Label: 'entity', cs3: a.entity.label,
+    cs4Label: 'reason', cs4: a.reason ?? '', cs5Label: 'hash', cs5: a.hash, cs6Label: 'prevHash', cs6: a.prevHash, cn1Label: 'seq', cn1: a.seq,
+  }
+  return `CEF:0|Infinititech|SecuredPD|1.0|${cefEsc(a.action, true)}|${cefEsc(`${a.action} ${a.entity.label}`, true)}|${SEV[a.result] ?? 3}|${Object.entries(ext).map(([k, v]) => `${k}=${cefEsc(v)}`).join(' ')}`
+}
+
+export async function GET(req: NextRequest, { params }: { params: Promise<{ path: string[] }> }) {
+  const path = (await params).path.join('/')
+  try {
+    if (path !== 'audit') return NextResponse.json({ error: 'Not found', endpoints: ['audit'] }, { status: 404 })
+    const key = await requireApiKey(req, 'audit:read')
+    const after = Math.max(0, Number(req.nextUrl.searchParams.get('after') ?? 0) || 0)
+    const limit = Math.min(1000, Math.max(1, Number(req.nextUrl.searchParams.get('limit') ?? 500) || 500))
+    const { records, last } = await readState((d) => {
+      const list = d.audit.filter((a) => a.seq > after).slice(0, limit)
+      return { records: list, last: d.audit.length ? d.audit[d.audit.length - 1].seq : 0 }
+    })
+    const ctx = { ...contextFor(req, `system:integration (${key.name})`, null), deviceLabel: `API key ${key.prefix}…`, deviceId: key.id }
+    execute('ingest.keyUsed', [key.id], ctx, { internal: true }).catch(() => {})
+    const next = records.length ? records[records.length - 1].seq : after
+    if (req.nextUrl.searchParams.get('format') === 'cef') {
+      return new NextResponse(records.map(cef).join('\n') + (records.length ? '\n' : ''), { headers: { 'content-type': 'text/plain; charset=utf-8', 'x-next-after': String(next), 'x-more': String(next < last) } })
+    }
+    return NextResponse.json({ records, next, more: next < last })
+  } catch (e) {
+    return errorResponse(e)
+  }
+}

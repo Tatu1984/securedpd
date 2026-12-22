@@ -80,6 +80,7 @@ export const ACTION_POLICY: Record<string, Policy> = {
   // server-only
   'sim.tick': 'system', 'sim.presence': 'system', 'sim.vehicle': 'system', 'sim.login': 'system', 'sim.scenario': 'system',
   'jobs.run': 'system', 'jobs.touchSession': 'system',
+  'ingest.faceSighting': 'system', 'ingest.cameraHealth': 'system', 'ingest.hrmsUpsert': 'system', 'ingest.keyUsed': 'system',
   'auth.login': 'system', 'auth.loginFailed': 'system', 'auth.logout': 'system', 'auth.phoneDecision': 'system', 'audit.tamperAttempt': 'system',
 }
 
