@@ -2,7 +2,32 @@
 
 For devices and connected systems: ALPR gates, door controllers, cameras / VMS, HRMS and SIEM.
 
-## Keys
+## Connect a real service (checklist)
+
+1. In SecuredPD, open **Settings → API keys** and create one key per service, with only its scope:
+
+   | Service | Scope | Where the key goes |
+   |---|---|---|
+   | AI pipeline (`ai-pipeline/`) | `cameras:write` | `SPD_API_KEY` |
+   | MQTT translator, feature-matching (`metro-integration/`) | `cameras:write` | `SPD_API_KEY` |
+   | Node-RED (`metro-integration/node-red`) | `cameras:read` + `cameras:write` | env `SPD_API_KEY` (sent as `x-api-key`) |
+   | Edge agent (`edge-agent/`) | `video:write` | `apiKey:` in its config (or a camera's `token:`) |
+   | Prometheus (`metro-integration/prometheus`) | `metrics:read` | the `credentials_file` |
+   | HRMS sync | `employees:write` | its HTTP `Authorization` header |
+   | SIEM | `audit:read` | its HTTP `Authorization` header |
+
+   The secret is shown once. Copy it straight into the service's config.
+2. Point the service at SecuredPD: `API_ENDPOINT=https://<site>/api/v1/ingest/detection` for the pipeline and
+   translator, or `portalBaseUrl: https://<site>` for the edge agent.
+3. Use **SecuredPD camera ids** (`cam-02`, …; see Cameras, or `GET /api/v1/export/cameras`): in `CAMERA_IDS`,
+   the translator's `topic_mappings`, and the edge agent's `streamKey`.
+4. Check it arrived: the camera shows **Last frame: just now** (detections), or a **LIVE · EDGE** tile (video).
+   The key's **Last used** updates in Settings → API keys.
+5. Errors: `401` the key is wrong or revoked · `403` the key lacks the scope · `422` names the bad field
+   (usually an unknown camera id).
+6. To retire a service, revoke its key. It stops working on its next call.
+
+
 
 Create a key in **Settings → API keys** with only the scopes it needs. The secret (`spd_live_…`) is shown
 once; SecuredPD keeps only its SHA-256. Send it on every call:
