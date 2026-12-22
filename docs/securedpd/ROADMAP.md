@@ -1,0 +1,194 @@
+# SecuredPD: roadmap and QA plan
+
+What is built, what is left, in order. Each phase lists the backlog stories it closes
+(`deliverables/SecuredPD_AzureDevOps_UserStories.csv`), what it depends on, and the QA checks that mark it
+done. Update the **Status** line and tick the checks as phases complete.
+
+**Legend:** ✅ real and working · 🟡 works end to end, but on simulated input (demo data, simulated model or
+device) · ⬜ not built
+
+Last updated: 2026-12-22
+
+---
+
+## Where things stand
+
+| Area | Status | Notes |
+|---|---|---|
+| All 13 modules: screens, menus, dialogs, empty and error states | ✅ | UI stage, 4405f1d |
+| Persistence on Neon, action engine, hash-chained append-only audit | ✅ | cff9b17 |
+| Floor plans, exact positions, upload-and-trace editor | ✅ | f30bb87; demo plans drawn by us; client drawings pending |
+| Sign-in: email + phone approval, device-bound app keys | ✅ | 76e1edf |
+| Role matrix, per-role data, IP allowlist, break-glass | ✅ | 14d1968 |
+| Scheduler: expiries, escalation, idle sessions, retention, reports | ✅ | 331b6cc |
+| Integration API: keys, ingest, HRMS, SIEM, video, metrics | ✅ | 0d5eb45, 978957c |
+| Live push (SSE) | ✅ | 0d0e081 |
+| Vehicle detection (YOLO) from camera streams | ✅ | ai-pipeline → `/api/v1/ingest/detection` |
+| Number-plate reading at the gate | 🟡 | ALPR service exists; the gate flow uses simulated plates |
+| Driver and occupant face match, liveness | 🟡 | simulated scores |
+| People detection, tailgating, unknown person on CCTV | 🟡 | simulated boxes and scenarios |
+| Live video in the console | ✅ | edge agent → `/api/v1/media`; tested on a test stream |
+| Door and gate controllers (OSDP / Wiegand) | ⬜ | `door-decision` API ready; no hardware adapter |
+| Gates working offline | ⬜ | |
+| SMS, email, push delivery | ⬜ | notifications are in-app only |
+| Connectors: SAP, Entra ID, Intune, VMS, SSO | 🟡 | Settings → Integrations simulates test and sync |
+| Native phone app, attestation, MDM | 🟡 | mobile web app; attestation and MDM simulated |
+| Hosting, multi-instance, backups, DR | ⬜ | runs on one Mac; one server per database |
+| Analytics on violations and patterns | ⬜ | |
+
+---
+
+## Done: QA checks for what is built
+
+Run these on every release. They are the regression suite until automated E2E tests cover them.
+
+### D1. Sign-in and phone binding
+- [ ] Admin issues a binding code (People → person → Devices). The phone at `/app` binds with email + code.
+- [ ] A wrong code shows the tries left. After 5 wrong tries the code is cancelled. A used code fails.
+- [ ] Console sign-in by email shows a number. The phone shows three numbers; the right one signs in.
+- [ ] Picking the wrong number refuses the sign-in and raises a risk alert (Audit → Risk).
+- [ ] Revoking the phone (People → Devices) stops the app at once.
+- [ ] Workstation (`/workstation`): typing a username sends approval only to that person's phone.
+- [ ] Every attempt, success or failure, appears in Audit → Logins with IP and device.
+
+### D2. Permissions and data
+- [ ] A receptionist cannot create a zone (refused). A department head can edit only their department.
+- [ ] Changing the role matrix (Settings → Roles) takes effect on the next action.
+- [ ] A receptionist's browser receives no API keys, audit trail or phone numbers (check the network tab).
+- [ ] From an outside IP the console shows the break-glass screen. After CSO approval it opens for that IP only.
+
+### D3. Scheduler
+- [ ] An approved temporary access expires at its end time. A visitor pass expires after the visit.
+- [ ] An unacknowledged critical incident auto-escalates after 5 minutes (timeline shows "Auto-escalated").
+- [ ] An idle console session ends after the configured idle time.
+- [ ] A scheduled report runs once per slot (Reports → history).
+
+### D4. Floor plans and live location
+- [ ] Looking up a person jumps to their building and floor and shows the accuracy circle and nearest door.
+- [ ] Private rooms show counts only, never dots.
+- [ ] Editor: upload an image, calibrate two points, trace a room, move a door, save. Each change is in the audit trail.
+
+### D5. Integrations
+- [ ] Follow "Connect a real service" in `integration-api.md` for the AI pipeline: the camera shows "Last frame: just now".
+- [ ] Edge agent: the camera tile shows LIVE · EDGE. Signed out, `/api/v1/media/...` returns 401.
+- [ ] Revoked key → 401. Wrong scope → 403. Unknown camera id → 422.
+- [ ] SIEM: `GET /api/v1/export/audit?format=cef` returns lines; each `prevHash` matches the previous `hash`.
+
+### D6. Live updates
+- [ ] An incident raised in one browser appears in another within a second, without reloading.
+
+---
+
+## Remaining phases
+
+### Phase 1: AI at the gate (real plates, faces, liveness) ← next
+**Goal:** a car at the gate is decided by real models: the plate read from the camera, the driver and
+occupants matched against enrolled faces, liveness checked, unknown or low-quality faces sent to manual review.
+
+- Wire the ALPR service into the pipeline: plate crops from the gate camera → `LICENSE_PLATE_READ`.
+- Face detection and recognition (local ONNX model, e.g. ArcFace class) on the gate camera's frames.
+  Enrolment (People → Enrol biometrics) stores real face templates, encrypted, outside the shared state.
+- Liveness / presentation-attack check on each face capture (PLT-002).
+- Gate read = plate + occupants with real confidences → the existing decision, bay and manual review.
+- Thresholds from Settings → AI & security drive the decision. Every capture view is audited.
+- **Stories:** VEH-001…006, VEH-009, IAM-001, IAM-004, IAM-006, PLT-002 (and PLT-006 consent, already recorded).
+- **Depends on:** a gate camera, or recorded gate footage with drivers visible; consent to enrol test faces.
+- **QA:**
+  - [ ] An enrolled person drives in: plate read and driver verified → allowed, bay assigned. Pipeline to decision in under 3 s.
+  - [ ] An unregistered plate goes to review ("not registered").
+  - [ ] An unknown passenger goes to manual review; the officer approves or refuses on the phone; audited.
+  - [ ] A photo or screen held up to the camera fails liveness → review.
+  - [ ] A dark or partial face is flagged low quality (VEH-004).
+  - [ ] Face templates never appear in any browser payload; deleting biometrics removes them.
+  - [ ] Plate accuracy and face match rates measured on a labelled clip set and written into this file.
+
+### Phase 2: Real CCTV analytics
+**Goal:** the camera wall shows real detections; incidents come from real video.
+
+- People detection and tracking on CCTV streams. Real boxes replace the simulated overlay.
+- Face match on face cameras → `face-sighting` (located near the camera; unknown or unauthorised → incident).
+- Tailgating: count people per credential at controlled doors (ALT-001, ZAC-007).
+- Camera health from real streams: no frames, frozen, blurred or covered (CCTV-006).
+- Clips: save real footage around an incident from the live buffer (CCTV-007, ALT-005).
+- **Stories:** CCTV-001…007, ALT-001…006, ZAC-006, ZAC-007, VIS-006, LOC-001…006 (real presence).
+- **Depends on:** Phase 1 face model; RTSP access to a few cameras (or recorded footage).
+- **QA:**
+  - [ ] Two people through a door on one badge raises a tailgating incident with the clip attached.
+  - [ ] An unknown face in a restricted zone raises one incident (not one per frame), with its camera and zone.
+  - [ ] Covering a camera turns it to "obstructed" within 30 s and alerts Security.
+  - [ ] Live Location dots move from real sightings; the accuracy circle matches the source.
+  - [ ] An incident's clip plays and is kept under legal hold.
+
+### Phase 3: Door hardware and offline gates
+**Goal:** real controllers open real doors, and gates keep deciding when the link is down.
+
+- Edge controller adapter for OSDP v2 / Wiegand panels (HID, Suprema, Matrix, Honeywell), using `door-decision`.
+- Local permission cache on the edge (signed, versioned), with deny-list push on suspension (IAM-005).
+- Offline mode: decide locally, queue events, sync with no gaps or duplicates when back (PLT-005).
+- Lockdown and manual open reach the hardware.
+- **Stories:** ZAC-003, PLT-004, PLT-005, EMG-005, IAM-005 (end to end).
+- **Depends on:** one test controller and reader (the client's model).
+- **QA:**
+  - [ ] A badge or phone tap opens the door in under 500 ms; a refusal shows the reason in the console.
+  - [ ] Unplug the network: taps still decide correctly; reconnect: every event appears once, in order.
+  - [ ] Suspend a person: their credential stops working at every door within 10 s (or at next sync offline).
+  - [ ] Lockdown from the console locks the physical door; emergency override opens it and is audited.
+
+### Phase 4: Notifications and real connectors
+**Goal:** alerts reach people off-screen, and the connectors in Settings are real.
+
+- SMS (MSG91), email (SMTP), push (FCM / APNs) for escalations, visitor passes, evacuations and access changes (MOB-008).
+- HRMS connector (SAP SuccessFactors) on a schedule using `hrms/employees` (PLT-003).
+- Entra ID / LDAP SSO for console sign-in, alongside phone approval (SYS-005).
+- Intune MDM compliance → device status (AUD-003); VMS (Milestone) camera import.
+- SIEM push (Sentinel / syslog) in addition to the pull feed (AUD-013).
+- **Depends on:** credentials for each provider (sandbox accounts first).
+- **QA:**
+  - [ ] Evacuation start sends SMS and push to everyone on site within 30 s; failed deliveries are listed.
+  - [ ] A visitor receives their pass by SMS and email.
+  - [ ] An HRMS leaver is terminated and their phone revoked at the next sync.
+  - [ ] Settings → Integrations shows real test results; a wrong password shows the provider's error.
+
+### Phase 5: Phone app
+**Goal:** a real SecuredPD app on phones.
+
+- Native app (React Native) using the same device-key protocol (Secure Enclave / StrongBox).
+- Device attestation (App Attest / Play Integrity); rooted or jailbroken phones blocked (PLT-001).
+- NFC / BLE tap at readers; biometric unlock before showing the pass (MOB-002).
+- Push for sign-in approvals instead of polling.
+- **Stories:** MOB-001…008, SYS-001…004, PLT-001.
+- **QA:**
+  - [ ] Bind, approve a console sign-in and tap a door on a real iPhone and Android phone.
+  - [ ] A rooted or emulated phone is refused at binding.
+  - [ ] The app works with the screen locked for taps (where the OS allows) and needs Face ID for the pass.
+
+### Phase 6: Pilot readiness
+**Goal:** safe to run at a client site.
+
+- Hosting on Azure (the repo has Azure DevOps pipelines): app, Postgres, storage for video and drawings.
+- Remove the one-server-per-database limit (state in Postgres with row locking, or a single writer with replicas).
+- Backups, point-in-time restore, tested disaster recovery (PLT-007).
+- Security review and penetration test; dependency audit; secrets in a vault.
+- Client floor drawings: import PDF / CAD exports directly; trace the client's real buildings.
+- Performance with real volumes (thousands of people, hundreds of cameras): state payload size, audit growth.
+- Delete the legacy SParking API and its code once nothing uses it.
+- **QA:**
+  - [ ] Two app instances run against one database with no lost or doubled updates (load test).
+  - [ ] Restore last night's backup into a fresh environment and sign in: data intact, audit chain verifies.
+  - [ ] Pen-test findings closed or accepted in writing.
+  - [ ] The console loads in under 3 s with production-sized data.
+
+### Phase 7: Analytics and handover
+- Analytics on repeated violations and unusual patterns (PLT-008); report contents finalised (ADM-006).
+- User manual and admin guide updated to SecuredPD; operator training; runbook for the scheduler and services.
+- **QA:**
+  - [ ] Each report matches a hand count on a sample day.
+  - [ ] A new operator can run a gate shift from the manual alone.
+
+---
+
+## Known issues to fix along the way
+- `src/securedpd/ui/camera-tile.tsx`: a `useMemo` with a computed dependency (React Compiler lint error, from the UI stage).
+- The full state is sent on first load. That's fine for the demo campus, but too heavy at real scale (Phase 6).
+- The audit trail is held in server memory; it grows without bound until Phase 6 pages it.
+- Under plain `next dev` the client IP isn't verified (run `server.js` or set `SPD_TRUSTED_PROXY_HOPS`).
