@@ -17,6 +17,8 @@ const getAllowedOrigins = () => {
 const nextConfig: NextConfig = {
   reactCompiler: true,
   output: 'standalone',
+  // Live camera video (edge HLS uploads) is runtime data, never part of the build.
+  outputFileTracingExcludes: { '*': ['.edge-hls/**'] },
   experimental: {
     serverActions: {
       bodySizeLimit: '2mb',

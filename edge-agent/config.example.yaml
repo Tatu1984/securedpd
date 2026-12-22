@@ -1,9 +1,9 @@
 # ============================================================================
-# SParking Edge Agent configuration.
+# SecuredPD Edge Agent configuration.
 # See docs/cctv/edge-agent.md and docs/cctv/edge-config-format.md.
 #
-# The agent pulls each local camera's RTSP and PUBLISHES it to SParking by
-# uploading HLS segments over outbound HTTPS (PUT). Outbound HTTP only, so it
+# The agent pulls each local camera's RTSP and PUBLISHES it to SecuredPD by
+# uploading HLS segments over outbound HTTPS (PUT) to /api/v1/ingest/video/<cameraId>/. Outbound HTTP only, so it
 # works behind NAT/CGNAT with no router config, no public IP, no WebRTC/UDP/TURN.
 #
 # One agent can run MANY cameras concurrently (one supervised ffmpeg each, with
@@ -20,7 +20,11 @@ agentId: site-mall-north
 # Optional: build each camera's ingest URL from a shared base + the camera's
 # streamKey, instead of writing a full `publish:` URL per camera.
 #   publish (per camera) wins if set; otherwise portalBaseUrl + streamKey is used.
-# portalBaseUrl: https://app.example.com
+# portalBaseUrl: https://securedpd.example.com
+
+# SecuredPD API key with the video:write scope (Settings → API keys). Used by every
+# camera below that has no token of its own, so one key serves the whole agent.
+# apiKey: spd_live_REPLACE_WITH_KEY
 
 # Optional: build NVR-style cameras' RTSP from channel/subtype (see cam-nvr-1
 # below). {channel} and {subtype} are substituted per camera.
@@ -34,8 +38,8 @@ groups:
 
 cameras:
   # --- A camera with a full, direct RTSP URL --------------------------------
-  - cameraId: cam-mall-2          # STABLE id from the dashboard (never rename this)
-    name: Mall Entrance 2         # display label (renamable)
+  - cameraId: cam-02              # the SecuredPD camera id (Cameras → camera); never rename
+    name: Gate 2 (Vehicles) · Cam 01   # display label (renamable)
     group: Entrance               # optional
     enabled: true                 # disabled cameras stay in config but aren't published
 
@@ -44,11 +48,12 @@ cameras:
 
     # Ingest target. Either give a full `publish:` URL (must end in .../index.m3u8)
     # OR a `streamKey:` used with the global portalBaseUrl above.
-    publish: https://app.example.com/api/edge/ingest/cam-mall-2/index.m3u8
-    # streamKey: cam-mall-2
+    publish: https://securedpd.example.com/api/v1/ingest/video/cam-02/index.m3u8
+    # streamKey: cam-02            # with portalBaseUrl: the SecuredPD camera id
 
-    # Per-camera Bearer token returned ONCE by POST /api/cameras/<id>/ingest-token.
-    token: edge_REPLACE_WITH_ISSUED_TOKEN
+    # Bearer token for this camera: a SecuredPD API key with video:write. Leave it
+    # out to use the agent-wide apiKey above.
+    token: spd_live_REPLACE_WITH_KEY
 
     # Optional per-camera transcode override (else the global ffmpeg.transcode).
     #   auto | copy | h264
@@ -69,8 +74,8 @@ cameras:
   #   enabled: true
   #   channel: 3
   #   subtype: 0                  # 0 = main stream, 1 = substream
-  #   publish: https://app.example.com/api/edge/ingest/cam-nvr-1/index.m3u8
-  #   token: edge_REPLACE_WITH_ISSUED_TOKEN
+  #   streamKey: cam-nvr-1        # SecuredPD camera id; URL built from portalBaseUrl
+  #   (no token: uses the agent's apiKey)
 
 ffmpeg:
   binary: ffmpeg                  # resolved on PATH + common install dirs; pinned at runtime

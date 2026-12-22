@@ -66,7 +66,7 @@
         "type": "function",
         "z": "sparking-metro-flow",
         "name": "Slot Occupancy Tracker",
-        "func": "// Track slot occupancy based on detections\nconst cameraId = msg.cameraId;\nconst detections = msg.payload.detections;\n\n// Get slot configuration for this camera from context\nconst slotConfig = flow.get(`slots_${cameraId}`) || [];\nconst previousState = flow.get(`state_${cameraId}`) || {};\n\nif (slotConfig.length === 0) {\n    // No slots configured for this camera\n    return null;\n}\n\nconst events = [];\nconst newState = {};\n\n// Check each slot for occupancy\nslotConfig.forEach(slot => {\n    const slotBounds = slot.detectionBounds;\n    let occupied = false;\n    let matchedDetection = null;\n    \n    // Check if any detection overlaps with this slot\n    detections.forEach(det => {\n        if (!det.bbox) return;\n        \n        const bbox = det.bbox;\n        const detCenter = {\n            x: (bbox.x_min + bbox.x_max) / 2,\n            y: (bbox.y_min + bbox.y_max) / 2\n        };\n        \n        // Check if detection center is within slot bounds\n        if (detCenter.x >= slotBounds.x &&\n            detCenter.x <= slotBounds.x + slotBounds.width &&\n            detCenter.y >= slotBounds.y &&\n            detCenter.y <= slotBounds.y + slotBounds.height) {\n            occupied = true;\n            matchedDetection = det;\n        }\n    });\n    \n    newState[slot.id] = occupied;\n    \n    // Check for state change\n    const wasOccupied = previousState[slot.id] || false;\n    \n    if (occupied && !wasOccupied) {\n        // Slot became occupied\n        events.push({\n            slotId: slot.id,\n            cameraId: cameraId,\n            eventType: 'SLOT_OCCUPIED',\n            confidence: matchedDetection?.confidence || 0.5,\n            vehicleType: matchedDetection?.label?.toUpperCase() || 'UNKNOWN',\n            timestamp: new Date().toISOString()\n        });\n    } else if (!occupied && wasOccupied) {\n        // Slot became vacant\n        events.push({\n            slotId: slot.id,\n            cameraId: cameraId,\n            eventType: 'SLOT_VACATED',\n            timestamp: new Date().toISOString()\n        });\n    }\n});\n\n// Save new state\nflow.set(`state_${cameraId}`, newState);\n\nif (events.length === 0) {\n    return null;\n}\n\n// Return events as separate messages\nreturn events.map(event => ({\n    payload: event,\n    topic: 'sparking/slot/' + event.eventType.toLowerCase()\n}));",
+        "func": "// Track slot occupancy based on detections\nconst cameraId = msg.cameraId;\nconst detections = msg.payload.detections;\n\n// Get slot configuration for this camera from context\nconst slotConfig = flow.get(`slots_${cameraId}`) || [];\nconst previousState = flow.get(`state_${cameraId}`) || {};\n\nif (slotConfig.length === 0) {\n    // No slots configured for this camera\n    return null;\n}\n\nconst events = [];\nconst newState = {};\n\n// Check each slot for occupancy\nslotConfig.forEach(slot => {\n    const slotBounds = slot.detectionBounds;\n    let occupied = false;\n    let matchedDetection = null;\n    \n    // Check if any detection overlaps with this slot\n    detections.forEach(det => {\n        if (!det.bbox) return;\n        \n        const bbox = det.bbox;\n        const detCenter = {\n            x: (bbox.x_min + bbox.x_max) / 2,\n            y: (bbox.y_min + bbox.y_max) / 2\n        };\n        \n        // Check if detection center is within slot bounds\n        if (detCenter.x >= slotBounds.x &&\n            detCenter.x <= slotBounds.x + slotBounds.width &&\n            detCenter.y >= slotBounds.y &&\n            detCenter.y <= slotBounds.y + slotBounds.height) {\n            occupied = true;\n            matchedDetection = det;\n        }\n    });\n    \n    newState[slot.id] = occupied;\n    \n    // Check for state change\n    const wasOccupied = previousState[slot.id] || false;\n    \n    if (occupied && !wasOccupied) {\n        // Slot became occupied\n        events.push({\n            slotId: slot.id,\n            cameraId: cameraId,\n            eventType: 'SLOT_OCCUPIED',\n            objectType: 'slot',\n            bbox: { x: 0, y: 0, width: 0, height: 0 },\n            trackingId: String(slot.id),\n            confidence: matchedDetection?.confidence || 0.5,\n            vehicleType: matchedDetection?.label?.toUpperCase() || 'UNKNOWN',\n            timestamp: new Date().toISOString()\n        });\n    } else if (!occupied && wasOccupied) {\n        // Slot became vacant\n        events.push({\n            slotId: slot.id,\n            cameraId: cameraId,\n            eventType: 'SLOT_VACATED',\n            objectType: 'slot',\n            bbox: { x: 0, y: 0, width: 0, height: 0 },\n            trackingId: String(slot.id),\n            confidence: 1,\n            timestamp: new Date().toISOString()\n        });\n    }\n});\n\n// Save new state\nflow.set(`state_${cameraId}`, newState);\n\nif (events.length === 0) {\n    return null;\n}\n\n// Return events as separate messages\nreturn events.map(event => ({\n    payload: event,\n    topic: 'sparking/slot/' + event.eventType.toLowerCase()\n}));",
         "outputs": 1,
         "timeout": "",
         "noerr": 0,
@@ -124,7 +124,7 @@
         "method": "POST",
         "ret": "obj",
         "paytoqs": "ignore",
-        "url": "http://app:3000/api/realtime/detection",
+        "url": "http://app:3000/api/v1/ingest/detection",
         "tls": "",
         "persist": true,
         "proxy": "",
@@ -142,7 +142,7 @@
                 "keyType": "other",
                 "keyValue": "x-api-key",
                 "valueType": "env",
-                "valueValue": "DETECTION_API_KEY"
+                "valueValue": "SPD_API_KEY"
             }
         ],
         "x": 960,
@@ -255,7 +255,7 @@
         "method": "GET",
         "ret": "obj",
         "paytoqs": "ignore",
-        "url": "http://app:3000/api/cameras",
+        "url": "http://app:3000/api/v1/export/cameras",
         "tls": "",
         "persist": false,
         "proxy": "",
@@ -267,7 +267,7 @@
                 "keyType": "other",
                 "keyValue": "x-api-key",
                 "valueType": "env",
-                "valueValue": "DETECTION_API_KEY"
+                "valueValue": "SPD_API_KEY"
             }
         ],
         "x": 380,
@@ -326,7 +326,7 @@
         "method": "GET",
         "ret": "obj",
         "paytoqs": "ignore",
-        "url": "http://app:3000/api/cameras",
+        "url": "http://app:3000/api/v1/export/cameras",
         "tls": "",
         "persist": false,
         "proxy": "",
@@ -338,7 +338,7 @@
                 "keyType": "other",
                 "keyValue": "x-api-key",
                 "valueType": "env",
-                "valueValue": "DETECTION_API_KEY"
+                "valueValue": "SPD_API_KEY"
             }
         ],
         "x": 380,

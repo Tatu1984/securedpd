@@ -38,7 +38,7 @@ COPY config.json* ./
 RUN mkdir -p /app/models
 
 # Set default environment variables
-ENV API_ENDPOINT=http://host.docker.internal:3000/api/realtime/detection \
+ENV API_ENDPOINT=http://host.docker.internal:3000/api/v1/ingest/detection \
     DEVICE=CPU \
     MQTT_HOST=host.docker.internal \
     MQTT_PORT=1883

@@ -275,6 +275,10 @@ class ParkingPipeline:
 
     async def _fetch_slot_configs(self):
         """Fetch slot configurations from API"""
+        if "/api/v1/" in self.config.api_endpoint:
+            # SecuredPD has no per-camera parking-slot areas; slot occupancy is not used there.
+            logger.info("SecuredPD endpoint: slot areas are not fetched (vehicle detections only)")
+            return
         try:
             async with aiohttp.ClientSession() as session:
                 for camera_config in self.config.cameras:

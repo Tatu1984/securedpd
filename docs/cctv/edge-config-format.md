@@ -1,5 +1,7 @@
 # Edge Agent — Configuration & Interchange Formats
 
+> **SecuredPD:** the edge agent now uploads to `/api/v1/ingest/video/<cameraId>/…`, authenticated with a SecuredPD API key that has the `video:write` scope (agent-wide `apiKey`, or a per-camera `token`). The `/api/edge/ingest` and `/api/cameras/<id>/ingest-token` routes below belong to the legacy SParking API, which is off unless `SPD_LEGACY_API=on`. See `docs/securedpd/integration-api.md`.
+
 The Edge Agent uses two related, **versioned** formats:
 
 1. **Agent config** (`config.yaml`) — the agent's own on-disk state (what it

@@ -25,7 +25,9 @@ function cef(a: AuditRecord) {
 export async function GET(req: NextRequest, { params }: { params: Promise<{ path: string[] }> }) {
   const path = (await params).path.join('/')
   try {
-    if (path !== 'audit') return NextResponse.json({ error: 'Not found', endpoints: ['audit'] }, { status: 404 })
+    if (path === 'cameras') return cameras(req)
+    if (path === 'metrics') return metrics(req)
+    if (path !== 'audit') return NextResponse.json({ error: 'Not found', endpoints: ['audit', 'cameras', 'metrics'] }, { status: 404 })
     const key = await requireApiKey(req, 'audit:read')
     const after = Math.max(0, Number(req.nextUrl.searchParams.get('after') ?? 0) || 0)
     const limit = Math.min(1000, Math.max(1, Number(req.nextUrl.searchParams.get('limit') ?? 500) || 500))
@@ -43,4 +45,43 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ path
   } catch (e) {
     return errorResponse(e)
   }
+}
+
+/** Camera list for analytics pipelines (Node-RED maps Metro camera indexes to these ids). No stream credentials. */
+async function cameras(req: NextRequest) {
+  await requireApiKey(req, 'cameras:read')
+  const list = await readState((d) => d.cameras.filter((c) => !c.deletedAt).sort((a, b) => a.id.localeCompare(b.id)).map((c) => {
+    const z = d.zones.find((x) => x.id === c.zoneId)
+    return { id: c.id, name: c.name, kind: c.kind, status: c.status, location: c.location, zoneId: c.zoneId, zone: z?.name ?? null, accessPointId: c.accessPointId, analytics: c.analytics, slots: [] as unknown[] }
+  }))
+  return NextResponse.json(list)
+}
+
+/** Prometheus text exposition of live counts, for Prometheus to scrape (then Grafana). */
+async function metrics(req: NextRequest) {
+  await requireApiKey(req, 'metrics:read')
+  const body = await readState((d) => {
+    const lines: string[] = []
+    const g = (name: string, help: string, rows: [Record<string, string>, number][]) => {
+      lines.push(`# HELP ${name} ${help}`, `# TYPE ${name} gauge`)
+      for (const [labels, v] of rows) {
+        const l = Object.entries(labels).map(([k, x]) => `${k}="${String(x).replace(/["\\\n]/g, '_')}"`).join(',')
+        lines.push(`${name}${l ? `{${l}}` : ''} ${v}`)
+      }
+    }
+    const count = <T,>(list: T[], key: (x: T) => string) => { const m = new Map<string, number>(); for (const x of list) m.set(key(x), (m.get(key(x)) ?? 0) + 1); return [...m.entries()] }
+    const live = d.presence.filter((p) => !p.deletedAt)
+    g('securedpd_people_on_site', 'Employees currently on site', [[{}, live.filter((p) => p.personId).length]])
+    g('securedpd_visitors_on_site', 'Visitors currently on site', [[{}, live.filter((p) => p.visitId).length]])
+    g('securedpd_presence', 'People by confidence of their last sighting', count(live, (p) => p.confidence).map(([k, v]) => [{ confidence: k }, v]))
+    g('securedpd_incidents_open', 'Open incidents by severity', count(d.incidents.filter((i) => !i.deletedAt && !['closed', 'false_positive', 'confirmed'].includes(i.status)), (i) => i.severity).map(([k, v]) => [{ severity: k }, v]))
+    g('securedpd_cameras', 'Cameras by status', count(d.cameras.filter((c) => !c.deletedAt), (c) => c.status).map(([k, v]) => [{ status: k }, v]))
+    g('securedpd_access_points', 'Doors and gates by status', count(d.accessPoints.filter((a) => !a.deletedAt), (a) => a.status).map(([k, v]) => [{ status: k }, v]))
+    g('securedpd_vehicle_sessions', 'Vehicle gate sessions held in the current window, by decision', count(d.vehicleSessions, (v) => v.status).map(([k, v]) => [{ status: k }, v]))
+    g('securedpd_sessions_active', 'Signed-in sessions by channel', count(d.sessions.filter((s) => !s.endedAt), (s) => s.channel).map(([k, v]) => [{ channel: k }, v]))
+    g('securedpd_risks_open', 'Open account-risk detections', [[{}, d.risks.filter((r) => r.status === 'open').length]])
+    g('securedpd_audit_records', 'Records in the audit trail', [[{}, d.audit.length]])
+    return lines.join('\n') + '\n'
+  })
+  return new NextResponse(body, { headers: { 'content-type': 'text/plain; version=0.0.4; charset=utf-8' } })
 }

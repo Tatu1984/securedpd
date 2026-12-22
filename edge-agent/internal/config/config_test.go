@@ -126,7 +126,7 @@ cameras:
 		t.Errorf("template not expanded: %q", rtsp)
 	}
 	pub, _ := c.EffectivePublish(&cam)
-	if pub != "https://app.example.com/api/edge/ingest/keyA/index.m3u8" {
+	if pub != "https://app.example.com/api/v1/ingest/video/keyA/index.m3u8" {
 		t.Errorf("publish not built from streamKey: %q", pub)
 	}
 }
@@ -290,5 +290,33 @@ cameras:
 	c3, _ := Load(p3)
 	if c3.Watchdog.StallSeconds != 120 {
 		t.Errorf("stall should clamp to 120, got %d", c3.Watchdog.StallSeconds)
+	}
+}
+
+func TestAgentAPIKeyServesCamerasWithoutTokens(t *testing.T) {
+	c := &Config{PortalBaseUrl: "https://spd.example.com", APIKey: "spd_live_abc", Cameras: []CameraConfig{
+		{CameraID: "cam-02", Name: "Gate 2", RTSP: "rtsp://h/s", StreamKey: "cam-02", Enabled: true},
+		{CameraID: "cam-03", Name: "Lobby", RTSP: "rtsp://h/t", StreamKey: "cam-03", Token: "own", Enabled: true},
+	}}
+	c.FFmpeg.Transcode = "auto"
+	if err := c.validate(); err != nil {
+		t.Fatalf("validate: %v", err)
+	}
+	if got := c.EffectiveToken(&c.Cameras[0]); got != "spd_live_abc" {
+		t.Errorf("camera without a token should use apiKey, got %q", got)
+	}
+	if got := c.EffectiveToken(&c.Cameras[1]); got != "own" {
+		t.Errorf("camera token should win, got %q", got)
+	}
+	pub, _ := c.EffectivePublish(&c.Cameras[0])
+	if pub != "https://spd.example.com/api/v1/ingest/video/cam-02/index.m3u8" {
+		t.Errorf("unexpected publish URL %q", pub)
+	}
+	if r := c.Redacted(); r.APIKey == "spd_live_abc" {
+		t.Error("apiKey must be redacted")
+	}
+	c.APIKey = ""
+	if err := c.validate(); err == nil {
+		t.Error("a camera with no token and no apiKey must not validate")
 	}
 }

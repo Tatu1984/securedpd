@@ -13,10 +13,11 @@ datasources:
         - object_detection_#
     editable: true
 
-  - name: SParking API
+  # SecuredPD metrics, scraped by Prometheus from /api/v1/export/metrics (see ../prometheus/prometheus.yml).
+  - name: SecuredPD
     type: prometheus
     access: proxy
-    url: http://app:3000/api/metrics
+    url: http://prometheus:9090
     isDefault: true
     jsonData:
       httpMethod: GET

@@ -71,14 +71,15 @@ class MetroTranslator:
         # API settings
         api_config = config.get("api", {})
         self.api_endpoint = api_config.get("endpoint")
-        self.api_key = api_config.get("api_key")
+        # SecuredPD API key (cameras:write); DETECTION_API_KEY is read for older setups.
+        self.api_key = api_config.get("api_key") or os.getenv("SPD_API_KEY") or os.getenv("DETECTION_API_KEY")
         self.api_timeout = api_config.get("timeout", 10)
         self.retry_attempts = api_config.get("retry_attempts", 3)
         self.retry_delay = api_config.get("retry_delay", 1)
 
         # Set up session headers
         if self.api_key:
-            self.session.headers["x-api-key"] = self.api_key
+            self.session.headers["Authorization"] = f"Bearer {self.api_key}"
         self.session.headers["Content-Type"] = "application/json"
 
     def _load_camera_mappings(self) -> dict:
@@ -161,6 +162,7 @@ class MetroTranslator:
             sparking_event = {
                 "cameraId": camera_id,
                 "eventType": "VEHICLE_DETECTED",
+                "objectType": label,
                 "confidence": confidence,
                 "bbox": {
                     "x": x_min,
@@ -201,7 +203,7 @@ class MetroTranslator:
                     self.logger.debug(f"Successfully forwarded event: {event.get('eventType')}")
                     return True
                 elif response.status_code == 401:
-                    self.logger.error("API authentication failed - check DETECTION_API_KEY")
+                    self.logger.error("API authentication failed - check SPD_API_KEY (needs the cameras:write scope)")
                     return False
                 else:
                     self.logger.warning(

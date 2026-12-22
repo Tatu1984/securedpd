@@ -11,6 +11,8 @@ once; SecuredPD keeps only its SHA-256. Send it on every call:
 Authorization: Bearer spd_live_…
 ```
 
+(`x-api-key: spd_live_…` is accepted too, for tools that can only set a plain header, such as Node-RED.)
+
 Revoking a key takes effect on the next call. Each key is limited to 1,200 requests a minute. Events run as
 `SecuredPD · integration (<key name>)` and are recorded in the audit trail like any other action.
 
@@ -18,7 +20,10 @@ Revoking a key takes effect on the next call. Each key is limited to 1,200 reque
 |---|---|
 | `gates:write` | `POST /api/v1/ingest/gate-read` |
 | `access:decide` | `POST /api/v1/ingest/door-decision` |
-| `cameras:write` | `POST /api/v1/ingest/face-sighting`, `POST /api/v1/ingest/camera-health` |
+| `cameras:write` | `POST /api/v1/ingest/detection`, `POST /api/v1/ingest/face-sighting`, `POST /api/v1/ingest/camera-health` |
+| `video:write` | `PUT/POST/DELETE /api/v1/ingest/video/<cameraId>/<file>` (edge agent) |
+| `cameras:read` | `GET /api/v1/export/cameras` |
+| `metrics:read` | `GET /api/v1/export/metrics` |
 | `employees:write` | `POST /api/v1/ingest/hrms/employees` |
 | `audit:read` | `GET /api/v1/export/audit` |
 
@@ -40,6 +45,29 @@ Returns the vehicle session with the decision (`allowed`, `manual_review`, `deni
 ```
 Returns `{ "allow": false, "reason": "No rule grants this person access to this zone", "zone": "Treasury Vault" }`.
 An allowed entry also updates the person's location (just inside that door).
+
+### `POST /api/v1/ingest/detection`: AI pipeline, MQTT translator and Node-RED events
+One event, or `{ "events": [ … ] }` with up to 200:
+```json
+{ "cameraId": "cam-02", "eventType": "VEHICLE_DETECTED", "objectType": "vehicle", "confidence": 0.82,
+  "bbox": { "x": 0.1, "y": 0.2, "width": 0.2, "height": 0.3 }, "trackingId": "17", "vehicleType": "car" }
+```
+`eventType`: `VEHICLE_DETECTED`, `VEHICLE_ENTERED_SLOT`, `VEHICLE_LEFT_SLOT`, `SLOT_OCCUPIED`, `SLOT_VACATED`,
+`LICENSE_PLATE_READ`, `ANOMALY_DETECTED`. `bbox` is in fractions of the frame. Optional fields are left out,
+not sent as `null`. `cameraId` is the SecuredPD camera id.
+- `LICENSE_PLATE_READ` (with `licensePlate`) from a camera at a gate becomes a gate read: a decision, a bay
+  and an audit record, once per plate per gate per minute.
+- `ANOMALY_DETECTED` opens an incident, at most one per camera every 5 minutes.
+- Every event marks the camera as sending frames. Vehicle and slot events are counted.
+
+Returns `{ accepted, seen, gateReads, incidents, errors }`. `errors` lists events for unknown cameras.
+
+### `PUT /api/v1/ingest/video/<cameraId>/<file>`: live video from the edge agent
+ffmpeg uploads an HLS playlist (`index.m3u8`) and its segments (`.ts`, `.m4s`, `.mp4`, 25 MB max each).
+`POST` is accepted too, and `DELETE` removes old segments. A playlist upload marks the camera live and online.
+Signed-in console users whose role may see cameras watch it at `/api/v1/media/<cameraId>/index.m3u8`; the
+camera tiles play it automatically while it keeps arriving. In the edge agent, set `portalBaseUrl` and
+`apiKey`, and use the SecuredPD camera id as each camera's `streamKey`.
 
 ### `POST /api/v1/ingest/face-sighting`: a face seen by a camera
 ```json
@@ -63,6 +91,15 @@ camera every 5 minutes).
 New people get the basic `employee` role (platform roles are managed in SecuredPD). Changes apply field by
 field. `terminated` or `suspended` revokes the person's phones and ends their sessions at once. Returns
 counts and the rows rejected, with reasons.
+
+### `GET /api/v1/export/cameras`: camera list
+A JSON array of `{ id, name, kind, status, location, zoneId, zone, accessPointId, analytics, slots }`, sorted by
+id. No stream addresses or credentials. Node-RED maps Metro camera indexes 1, 2, … onto this order.
+
+### `GET /api/v1/export/metrics`: Prometheus metrics
+Prometheus text format: people and visitors on site, presence by confidence, open incidents by severity,
+cameras and doors by status, vehicle decisions, active sessions, open risks, and audit-trail size.
+`metro-integration/prometheus/prometheus.yml` scrapes it; Grafana reads Prometheus.
 
 ### `GET /api/v1/export/audit?after=<seq>&limit=500[&format=cef]`: SIEM feed
 Audit records after `seq`, oldest first, at most 1,000 per call. JSON:

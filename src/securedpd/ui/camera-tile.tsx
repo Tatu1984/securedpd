@@ -92,6 +92,12 @@ export function CameraTile({ cam, className, showMenu = true, onFullscreen, comp
   const [clock, setClock] = React.useState(() => new Date().toISOString())
   React.useEffect(() => { const t = setInterval(() => setClock(new Date().toISOString()), 1000); return () => clearInterval(t) }, [])
   const off = cam.status === 'offline' || cam.status === 'disabled'
+  // Real video from the edge agent while it keeps arriving; the still image and simulated boxes otherwise.
+  const live = !off && !!cam.liveAt && new Date(clock).getTime() - new Date(cam.liveAt).getTime() < 45_000
+  const [liveFailed, setLiveFailed] = React.useState<string | null>(null) // the liveAt that failed
+  const onLiveFail = React.useCallback(() => setLiveFailed(cam.liveAt ?? 'x'), [cam.liveAt])
+  // A newer upload after a failure gets another try.
+  const showLive = live && liveFailed !== cam.liveAt
   return (
     <div className={cn('group relative overflow-hidden rounded-xl bg-black', className)}>
       {off ? (
@@ -100,10 +106,15 @@ export function CameraTile({ cam, className, showMenu = true, onFullscreen, comp
         </div>
       ) : (
         <>
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={`/securedpd/cams/${cam.image}.jpg`} alt={cam.name} className={cn('h-full w-full object-cover', cam.status === 'obstructed' && 'blur-md brightness-50', 'saturate-[.85] contrast-[1.05]')} />
+          {showLive ? <LiveVideo src={`/api/v1/media/${cam.id}/index.m3u8`} onFail={onLiveFail} /> : (
+            <>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={`/securedpd/cams/${cam.image}.jpg`} alt={cam.name} className={cn('h-full w-full object-cover', cam.status === 'obstructed' && 'blur-md brightness-50', 'saturate-[.85] contrast-[1.05]')} />
+            </>
+          )}
+          {showLive && <span className="absolute top-2 right-12 z-10 rounded bg-red-600 px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-white">LIVE · EDGE</span>}
           <div className="pointer-events-none absolute inset-x-0 top-0 h-1/3 bg-gradient-to-b from-white/5 to-transparent opacity-0 group-hover:opacity-100" style={{ animation: 'scan 3.5s linear infinite' }} />
-          {boxes.map((b, i) => (
+          {!showLive && boxes.map((b, i) => (
             <div key={i} className={cn('absolute rounded-md border-2 transition-all duration-700 [&>em]:absolute [&>em]:-top-[21px] [&>em]:-left-[2px] [&>em]:rounded [&>em]:px-1.5 [&>em]:py-px [&>em]:text-[10px] [&>em]:font-bold [&>em]:whitespace-nowrap [&>em]:not-italic', BOX_TONE[b.tone])} style={{ left: `${b.x}%`, top: `${b.y}%`, width: `${b.w}%`, height: `${b.h}%`, animation: `bbox-drift ${5 + i}s ease-in-out infinite` }}>
               {!compact && <em>{b.label}</em>}
             </div>
@@ -135,4 +146,35 @@ export function openCameraFullscreen(cam: Camera) {
       <CameraTile cam={cam} className="aspect-video w-full" showMenu={false} />
     </DialogContent>
   ))
+}
+
+/** Plays the camera's HLS stream (hls.js, or native HLS on Safari). Calls onFail on a fatal error. */
+function LiveVideo({ src, onFail }: { src: string; onFail: () => void }) {
+  const ref = React.useRef<HTMLVideoElement>(null)
+  const failRef = React.useRef(onFail)
+  React.useEffect(() => { failRef.current = onFail }, [onFail])
+  React.useEffect(() => {
+    const fail = () => failRef.current()
+    const v = ref.current
+    if (!v) return
+    let destroy = () => {}
+    if (v.canPlayType('application/vnd.apple.mpegurl')) {
+      v.src = src
+      v.play().catch(() => {})
+      v.onerror = fail
+      destroy = () => { v.removeAttribute('src'); v.load() }
+    } else {
+      import('hls.js').then(({ default: Hls }) => {
+        if (!Hls.isSupported()) { fail(); return }
+        const hls = new Hls({ liveSyncDurationCount: 2, lowLatencyMode: true })
+        hls.on(Hls.Events.ERROR, (_e, data) => { if (data.fatal) { hls.destroy(); fail() } })
+        hls.loadSource(src)
+        hls.attachMedia(v)
+        v.play().catch(() => {})
+        destroy = () => hls.destroy()
+      }).catch(fail)
+    }
+    return () => destroy()
+  }, [src])
+  return <video ref={ref} muted playsInline autoPlay className="h-full w-full object-cover" />
 }

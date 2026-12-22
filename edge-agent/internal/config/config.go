@@ -81,6 +81,10 @@ type Config struct {
 	// when the camera does not carry a full Publish URL.
 	PortalBaseUrl string `yaml:"portalBaseUrl,omitempty"`
 
+	// APIKey is a SecuredPD API key with the video:write scope (Settings → API keys). It authenticates every
+	// camera that has no token of its own, so one key can serve all of this agent's cameras.
+	APIKey string `yaml:"apiKey,omitempty"`
+
 	// RTSPTemplate builds a camera's RTSP URL from channel/subtype. It supports
 	// {channel} and {subtype} placeholders, e.g.
 	//   rtsp://user:pass@192.168.1.185:554/cam/realmonitor?channel={channel}&subtype={subtype}
@@ -355,9 +359,9 @@ func (c *Config) validate() error {
 		}
 		label := cam.label(i)
 
-		// A token is required to authenticate to the ingest endpoint.
-		if strings.TrimSpace(cam.Token) == "" {
-			return fmt.Errorf("camera %q: token is required", label)
+		// A token (the camera's own, or the agent's apiKey) is required to authenticate to the ingest endpoint.
+		if strings.TrimSpace(c.EffectiveToken(cam)) == "" {
+			return fmt.Errorf("camera %q: token is required (or set apiKey for the agent)", label)
 		}
 
 		// Resolve the effective RTSP + publish so validation matches runtime.
@@ -441,7 +445,8 @@ func (c *Config) EffectivePublish(cam *CameraConfig) (string, error) {
 		return "", fmt.Errorf("streamKey set but no portalBaseUrl configured")
 	}
 	base := strings.TrimRight(c.PortalBaseUrl, "/")
-	return fmt.Sprintf("%s/api/edge/ingest/%s/index.m3u8", base, url.PathEscape(cam.StreamKey)), nil
+	// SecuredPD video ingest: the stream key is the SecuredPD camera id (e.g. cam-02).
+	return fmt.Sprintf("%s/api/v1/ingest/video/%s/index.m3u8", base, url.PathEscape(cam.StreamKey)), nil
 }
 
 // EffectiveTranscode returns the camera override or the global default.
@@ -528,4 +533,12 @@ func itoa(n int) string {
 		b[i] = '-'
 	}
 	return string(b[i:])
+}
+
+// EffectiveToken is the Bearer token used for a camera's uploads: its own token, or the agent's apiKey.
+func (c *Config) EffectiveToken(cam *CameraConfig) string {
+	if t := strings.TrimSpace(cam.Token); t != "" {
+		return t
+	}
+	return strings.TrimSpace(c.APIKey)
 }

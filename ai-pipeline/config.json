@@ -1,7 +1,7 @@
 {
   "output": {
     "http": {
-      "endpoint": "http://localhost:3000/api/realtime/detection",
+      "endpoint": "http://localhost:3000/api/v1/ingest/detection",
       "batch_size": 10,
       "interval_ms": 1000
     },
@@ -35,8 +35,8 @@
   "device": "CPU",
   "cameras": [
     {
-      "id": "cam-1",
-      "name": "Entrance Camera",
+      "id": "cam-02",
+      "name": "Gate 2 (Vehicles) · Cam 01",
       "rtsp_url": "rtsp://192.168.1.100:554/stream1",
       "parking_lot_id": "lot-1",
       "zone_id": "zone-1",

@@ -1,5 +1,7 @@
 # CCTV Streaming Module
 
+> **SecuredPD:** the edge agent now uploads to `/api/v1/ingest/video/<cameraId>/…`, authenticated with a SecuredPD API key that has the `video:write` scope (agent-wide `apiKey`, or a per-camera `token`). The `/api/edge/ingest` and `/api/cameras/<id>/ingest-token` routes below belong to the legacy SParking API, which is off unless `SPD_LEGACY_API=on`. See `docs/securedpd/integration-api.md`.
+
 Live CCTV streaming for SParking: RTSP cameras → MediaMTX → **credential-free**
 HLS (primary) / WebRTC (optional) → browser. The backend registers each camera
 as a *pull path* on MediaMTX; the browser only ever receives credential-free

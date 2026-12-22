@@ -80,7 +80,7 @@ export const ACTION_POLICY: Record<string, Policy> = {
   // server-only
   'sim.tick': 'system', 'sim.presence': 'system', 'sim.vehicle': 'system', 'sim.login': 'system', 'sim.scenario': 'system',
   'jobs.run': 'system', 'jobs.touchSession': 'system',
-  'ingest.faceSighting': 'system', 'ingest.cameraHealth': 'system', 'ingest.hrmsUpsert': 'system', 'ingest.keyUsed': 'system',
+  'ingest.faceSighting': 'system', 'ingest.cameraHealth': 'system', 'ingest.hrmsUpsert': 'system', 'ingest.keyUsed': 'system', 'ingest.detection': 'system', 'ingest.videoArrived': 'system',
   'auth.login': 'system', 'auth.loginFailed': 'system', 'auth.logout': 'system', 'auth.phoneDecision': 'system', 'audit.tamperAttempt': 'system',
 }
 
@@ -210,6 +210,11 @@ export function filterPayload(p: StatePayload, d: DBState, v: Viewer): StatePayl
   }
   const audit = seesAudit ? p.audit : p.audit?.filter((a) => ownAudit(a, v))
   return { ...p, rows, audit }
+}
+
+/** Whether a role may watch live or recorded video. */
+export function mayWatchCameras(d: DBState, role: Role) {
+  return role === 'system' || RANK[levelOf(d, role, [LIVE, EVID, CAMS])] >= RANK.read
 }
 
 // ---------- IP allowlist ----------

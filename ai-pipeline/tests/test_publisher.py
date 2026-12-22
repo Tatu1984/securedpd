@@ -24,15 +24,15 @@ class PublisherTest(unittest.IsolatedAsyncioTestCase):
 
         async def handler(request):
             await asyncio.sleep(self.delay)
-            self.requests.append((request.headers.get("x-api-key"), await request.json()))
+            self.requests.append((request.headers.get("authorization"), await request.json()))
             return web.json_response({}, status=self.status)
 
         app = web.Application()
-        app.router.add_post("/api/realtime/detection", handler)
+        app.router.add_post("/api/v1/ingest/detection", handler)
         self.server = TestServer(app)
         await self.server.start_server()
-        self.pub = EventPublisher(api_endpoint=str(self.server.make_url("/api/realtime/detection")),
-                                  flush_interval=60, api_key="k123", min_track_hits=3)
+        self.pub = EventPublisher(api_endpoint=str(self.server.make_url("/api/v1/ingest/detection")),
+                                  flush_interval=60, api_key="spd_live_k123", min_track_hits=3)
         await self.pub.start()
 
     async def asyncTearDown(self):
@@ -46,7 +46,7 @@ class PublisherTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_sends_the_shape_the_api_accepts(self):
         await self.send(event(), event(), event())
-        self.assertEqual(self.requests, [("k123", {
+        self.assertEqual(self.requests, [("Bearer spd_live_k123", {
             "cameraId": "cam-1", "eventType": "VEHICLE_DETECTED", "objectType": "vehicle", "vehicleType": "car",
             "confidence": 0.8, "trackingId": "1", "bbox": {"x": 0.1, "y": 0.1, "width": 0.2, "height": 0.2}})])
 

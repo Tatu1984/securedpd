@@ -9,7 +9,7 @@ CAMERA_URL="${CAMERA_URL:-rtsp://camera1:554/stream}"
 MODEL_DIR="${MODEL_DIR:-/opt/intel/openvino/models}"
 MQTT_HOST="${MQTT_HOST:-mqtt}"
 MQTT_PORT="${MQTT_PORT:-1883}"
-API_ENDPOINT="${API_ENDPOINT:-http://app:3000/api/realtime/detection}"
+API_ENDPOINT="${API_ENDPOINT:-http://app:3000/api/v1/ingest/detection}"
 DEVICE="${DEVICE:-GPU}"  # CPU, GPU, or NPU
 
 # Model paths

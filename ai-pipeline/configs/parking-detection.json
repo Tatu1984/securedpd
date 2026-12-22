@@ -72,7 +72,7 @@
     },
     "http": {
       "enabled": true,
-      "endpoint": "http://app:3000/api/realtime/detection",
+      "endpoint": "http://app:3000/api/v1/ingest/detection",
       "batch_size": 10,
       "interval_ms": 1000
     },

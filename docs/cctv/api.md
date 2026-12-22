@@ -1,5 +1,7 @@
 # CCTV API Reference
 
+> **SecuredPD:** the edge agent now uploads to `/api/v1/ingest/video/<cameraId>/…`, authenticated with a SecuredPD API key that has the `video:write` scope (agent-wide `apiKey`, or a per-camera `token`). The `/api/edge/ingest` and `/api/cameras/<id>/ingest-token` routes below belong to the legacy SParking API, which is off unless `SPD_LEGACY_API=on`. See `docs/securedpd/integration-api.md`.
+
 All endpoints require authentication (`getAuthUser`: JWT cookie for web, Bearer
 for mobile) and enforce organization isolation via `checkParkingLotAccess`
 (SUPER_ADMIN bypasses). Responses use the standard envelope

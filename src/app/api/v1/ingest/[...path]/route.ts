@@ -21,6 +21,19 @@ const occupant = z.object({
   note: z.string().max(200).optional(),
 })
 
+const detectionEvent = z.object({
+  cameraId: z.string().min(1).max(64),
+  eventType: z.enum(['VEHICLE_DETECTED', 'VEHICLE_ENTERED_SLOT', 'VEHICLE_LEFT_SLOT', 'SLOT_OCCUPIED', 'SLOT_VACATED', 'LICENSE_PLATE_READ', 'ANOMALY_DETECTED']),
+  objectType: z.string().max(64),
+  confidence: z.number().min(0).max(1),
+  bbox: z.object({ x: z.number().min(0).max(1), y: z.number().min(0).max(1), width: z.number().min(0).max(1), height: z.number().min(0).max(1) }),
+  trackingId: z.string().max(64).optional(),
+  vehicleType: z.string().max(64).optional(),
+  vehicleColor: z.string().max(64).optional(),
+  licensePlate: z.string().max(20).optional(),
+  frameUrl: z.string().url().max(500).optional(),
+})
+
 const ENDPOINTS: Record<string, { scope: string; schema: z.ZodType; run: (body: never) => [string, unknown[]] }> = {
   // ALPR + occupant faces at a vehicle gate (VEH-001…006). Returns the gate decision.
   'gate-read': {
@@ -45,6 +58,13 @@ const ENDPOINTS: Record<string, { scope: string; schema: z.ZodType; run: (body: 
     scope: 'cameras:write',
     schema: z.object({ cameraId: z.string().max(64), status: z.enum(['online', 'offline', 'degraded', 'obstructed']), reason: z.string().max(200).optional() }),
     run: (b) => ['ingest.cameraHealth', [b]],
+  },
+  // Detections from the AI pipeline / MQTT translator / Node-RED, in the event format they already send:
+  // one event, or { events: [...] } with up to 200.
+  detection: {
+    scope: 'cameras:write',
+    schema: z.union([detectionEvent.transform((e) => ({ events: [e] })), z.object({ events: z.array(detectionEvent).min(1).max(200) })]),
+    run: (b: { events: unknown[] }) => ['ingest.detection', [b.events]],
   },
   // Employees from the HRMS (PLT-003), up to 500 per call.
   'hrms/employees': {

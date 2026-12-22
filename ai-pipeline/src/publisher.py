@@ -49,7 +49,7 @@ class EventPublisher:
 
     def __init__(
         self,
-        api_endpoint: str = "http://localhost:3000/api/realtime/detection",
+        api_endpoint: str = "http://localhost:3000/api/v1/ingest/detection",
         batch_size: int = 10,
         flush_interval: float = 1.0,
         mqtt_enabled: bool = False,
@@ -88,7 +88,7 @@ class EventPublisher:
         )
         self._running = True
         if not self.api_key:
-            logger.warning("DETECTION_API_KEY is not set: the API will reject every detection")
+            logger.warning("SPD_API_KEY is not set: SecuredPD will reject every detection")
 
         if self.mqtt_enabled:
             await self._connect_mqtt()
@@ -137,21 +137,23 @@ class EventPublisher:
         license_plate: Optional[str] = None
     ):
         """Publish a single slot update immediately"""
+        # Sent as a detection event (SLOT_OCCUPIED / SLOT_VACATED) to the same SecuredPD endpoint.
         payload = {
             "cameraId": camera_id,
-            "parkingLotId": parking_lot_id,
-            "slotId": slot_id,
-            "isOccupied": is_occupied,
-            "confidence": confidence,
-            "vehicleType": vehicle_type,
-            "licensePlate": license_plate,
-            "timestamp": datetime.utcnow().isoformat() + "Z"
+            "eventType": "SLOT_OCCUPIED" if is_occupied else "SLOT_VACATED",
+            "objectType": "slot",
+            "confidence": max(0.0, min(1.0, confidence)),
+            "bbox": {"x": 0, "y": 0, "width": 0, "height": 0},
+            "trackingId": str(slot_id),
+            **({"vehicleType": vehicle_type} if vehicle_type else {}),
+            **({"licensePlate": license_plate} if license_plate else {}),
         }
 
         try:
             async with self._session.post(
-                f"{self.api_endpoint}/slot",
-                json=payload
+                self.api_endpoint,
+                json=payload,
+                headers={"Authorization": f"Bearer {self.api_key}"}
             ) as response:
                 if response.status != 200:
                     logger.warning(f"Slot update failed: {response.status}")
@@ -214,7 +216,7 @@ class EventPublisher:
             label = f"{body['vehicleType']} track {body['trackingId']} on {body['cameraId']}"
             try:
                 async with self._session.post(
-                    self.api_endpoint, json=body, headers={"x-api-key": self.api_key}
+                    self.api_endpoint, json=body, headers={"Authorization": f"Bearer {self.api_key}"}
                 ) as response:
                     if response.status >= 500:
                         logger.warning(f"API returned {response.status}, will retry {label}")

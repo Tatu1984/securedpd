@@ -32,6 +32,9 @@ func (c *Config) Redacted() *Config {
 	}
 
 	out.RTSPTemplate = redactURLCreds(out.RTSPTemplate)
+	if strings.TrimSpace(out.APIKey) != "" {
+		out.APIKey = redactedMark
+	}
 	for i := range out.Cameras {
 		cam := &out.Cameras[i]
 		if strings.TrimSpace(cam.Token) != "" {

@@ -8,6 +8,7 @@ import { placeInZone } from '../data/floorplans'
 import { stepInside } from '../data/geometry'
 import { raiseIncident } from './incidents'
 import { createEmployee, setEmployeeStatus } from './people'
+import { recordGateRead } from './vehicles'
 
 const MIN = 60_000
 
@@ -105,5 +106,69 @@ export const hrmsUpsert = action('ingest.hrmsUpsert', function hrmsUpsert(rows: 
 export const keyUsed = action('ingest.keyUsed', function keyUsed(keyId: string) {
   const k = db().apiKeys.find((x) => x.id === keyId)
   if (k && (!k.lastUsed || Date.now() - new Date(k.lastUsed).getTime() > MIN)) patch('apiKeys', keyId, { lastUsed: nowIso() }, { type: 'api_key', silent: true })
+  return true
+})
+
+/** A detection from the AI pipeline / video analytics, in the event format the pipeline already sends. */
+export interface DetectionEvent {
+  cameraId: string
+  eventType: 'VEHICLE_DETECTED' | 'VEHICLE_ENTERED_SLOT' | 'VEHICLE_LEFT_SLOT' | 'SLOT_OCCUPIED' | 'SLOT_VACATED' | 'LICENSE_PLATE_READ' | 'ANOMALY_DETECTED'
+  objectType: string
+  confidence: number
+  bbox: { x: number; y: number; width: number; height: number }
+  trackingId?: string
+  vehicleType?: string
+  vehicleColor?: string
+  licensePlate?: string
+  frameUrl?: string
+}
+
+const lastPlate = new Map<string, number>() // `${gate}:${plate}` -> time, so a pipeline resending a read does not open twice
+
+/**
+ * Maps pipeline detections into SecuredPD:
+ * - LICENSE_PLATE_READ on a camera at a gate becomes a gate read (decision, bay, audit), once per plate per minute
+ * - ANOMALY_DETECTED opens an incident (one per camera every 5 minutes)
+ * - every event marks the camera as sending frames; vehicle and slot detections are counted
+ */
+export const detection = action('ingest.detection', function detection(events: DetectionEvent[]) {
+  const d = db()
+  const out = { accepted: 0, seen: 0, gateReads: [] as { plate: string; status: string }[], incidents: [] as string[], errors: [] as { cameraId: string; error: string }[] }
+  const touched = new Set<string>()
+  for (const ev of events) {
+    const cam = d.cameras.find((c) => c.id === ev.cameraId && !c.deletedAt)
+    if (!cam) { out.errors.push({ cameraId: ev.cameraId, error: 'Unknown camera — use the SecuredPD camera id (Cameras → camera → id)' }); continue }
+    out.accepted++
+    if (!touched.has(cam.id)) { touched.add(cam.id); patch('cameras', cam.id, { lastFrameAt: nowIso() }, { type: 'camera', silent: true }) }
+    if (ev.eventType === 'LICENSE_PLATE_READ' && ev.licensePlate) {
+      const ap = d.accessPoints.find((a) => a.id === cam.accessPointId && (a.kind === 'barrier' || a.kind === 'gate'))
+      if (!ap) { out.errors.push({ cameraId: cam.id, error: 'Plate read from a camera that is not at a gate' }); continue }
+      const plate = ev.licensePlate.toUpperCase().replace(/[^A-Z0-9]/g, '')
+      const key = `${ap.id}:${plate}`
+      if (Date.now() - (lastPlate.get(key) ?? 0) < MIN) continue
+      lastPlate.set(key, Date.now())
+      const s = recordGateRead({ plate: ev.licensePlate, plateConfidence: ev.confidence, gateId: ap.id, occupants: [] })
+      out.gateReads.push({ plate: s.plate, status: s.status })
+      continue
+    }
+    if (ev.eventType === 'ANOMALY_DETECTED') {
+      const zone = cam.zoneId ? d.zones.find((z) => z.id === cam.zoneId) : undefined
+      const recent = db().incidents.find((i) => i.cameraId === cam.id && i.source === 'Video analytics' && Date.now() - new Date(i.createdAt).getTime() < 5 * MIN)
+      out.incidents.push(recent ? recent.id : raiseIncident({ title: `Anomaly on ${cam.name}`, description: `${ev.objectType} flagged by video analytics (confidence ${ev.confidence.toFixed(2)})${zone ? ` in ${zone.name}` : ''}.`, type: 'other', severity: 'medium', zoneId: cam.zoneId, cameraId: cam.id, personIds: [], source: 'Video analytics' }).id)
+      continue
+    }
+    out.seen++
+  }
+  return out
+})
+
+/** The edge agent uploaded live video for a camera: mark it live (and online), at most every 20 seconds. */
+export const videoArrived = action('ingest.videoArrived', function videoArrived(cameraId: string) {
+  const cam = db().cameras.find((c) => c.id === cameraId && !c.deletedAt)
+  if (!cam) throw new ValidationError('Unknown camera')
+  if (cam.liveAt && Date.now() - new Date(cam.liveAt).getTime() < 20_000) return false
+  const now = nowIso()
+  if (cam.status !== 'online') patch('cameras', cam.id, { status: 'online', statusReason: undefined, liveAt: now, lastFrameAt: now }, { type: 'camera', action: 'CAMERA_RECOVERED', reason: 'Live video arriving from the edge agent' })
+  else patch('cameras', cam.id, { liveAt: now, lastFrameAt: now }, { type: 'camera', silent: true })
   return true
 })

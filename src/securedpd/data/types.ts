@@ -267,6 +267,8 @@ export interface Camera extends Base {
   /** Position on the floor plan (metres) and the direction it faces (degrees, 0 = east, clockwise). */
   pos?: Pt | null
   heading?: number | null
+  /** When the edge agent last uploaded live video (HLS) for this camera; the console plays it while recent. */
+  liveAt?: string | null
 }
 
 export interface Clip extends Base {

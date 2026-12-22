@@ -13,7 +13,7 @@ import { DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTit
 import { toast } from 'sonner'
 
 // Scopes the API enforces (see /api/v1/ingest and /api/v1/export).
-const SCOPES = ['gates:write', 'access:decide', 'cameras:write', 'employees:write', 'audit:read']
+const SCOPES = ['gates:write', 'access:decide', 'cameras:write', 'cameras:read', 'video:write', 'employees:write', 'audit:read', 'metrics:read']
 
 export default function ApiKeys() {
   const keys = useDB((d) => d.apiKeys.filter((k) => !k.deletedAt))

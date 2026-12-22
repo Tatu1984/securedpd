@@ -47,7 +47,8 @@ MQTT_BROKER = os.getenv("MQTT_BROKER", "mqtt")
 MQTT_PORT = int(os.getenv("MQTT_PORT", "1883"))
 MQTT_TOPIC = os.getenv("MQTT_FEATURE_TOPIC", "sparking/features/#")
 SPARKING_API = os.getenv("SPARKING_API_ENDPOINT", "http://app:3000")
-DETECTION_API_KEY = os.getenv("DETECTION_API_KEY", "")
+# SecuredPD API key with the cameras:write scope; DETECTION_API_KEY is read for older setups.
+DETECTION_API_KEY = os.getenv("SPD_API_KEY") or os.getenv("DETECTION_API_KEY", "")
 STATIC_DIR = Path("/usr/src/app/static")
 STATIC_DIR.mkdir(exist_ok=True)
 
@@ -482,23 +483,23 @@ async def notify_sparking_api(
     try:
         async with httpx.AsyncClient() as client:
             response = await client.post(
-                f"{SPARKING_API}/api/realtime/detection",
+                f"{SPARKING_API}/api/v1/ingest/detection",
+                # SecuredPD detection event: unset fields are left out (the API rejects nulls).
                 json={
                     "cameraId": camera_id,
-                    "eventType": "VEHICLE_DETECTED",
-                    "confidence": confidence,
-                    "vehicleType": vehicle_type,
-                    "vehicleColor": vehicle_color,
-                    "licensePlate": license_plate,
-                    "metadata": {
-                        "featureId": feature_id,
-                        "imageUrl": image_url,
-                        "source": "feature-matching",
-                    },
+                    "eventType": "LICENSE_PLATE_READ" if license_plate else "VEHICLE_DETECTED",
+                    "objectType": "vehicle",
+                    "confidence": max(0.0, min(1.0, confidence)),
+                    "bbox": {"x": 0, "y": 0, "width": 0, "height": 0},
+                    "trackingId": feature_id[:64],
+                    **({"vehicleType": vehicle_type} if vehicle_type else {}),
+                    **({"vehicleColor": vehicle_color} if vehicle_color else {}),
+                    **({"licensePlate": license_plate} if license_plate else {}),
+                    **({"frameUrl": image_url} if image_url and image_url.startswith("http") else {}),
                 },
                 headers={
                     "Content-Type": "application/json",
-                    "x-api-key": DETECTION_API_KEY,
+                    "Authorization": f"Bearer {DETECTION_API_KEY}",
                 },
                 timeout=10.0,
             )

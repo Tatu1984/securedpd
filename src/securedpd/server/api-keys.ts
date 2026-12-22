@@ -16,9 +16,10 @@ export class KeyError extends Error {
 }
 
 export async function requireApiKey(req: NextRequest, scope: string) {
+  // Authorization: Bearer is preferred; x-api-key is accepted too (what the AI pipeline and MQTT translator send).
   const h = req.headers.get('authorization') ?? ''
-  const secret = h.startsWith('Bearer ') ? h.slice(7).trim() : ''
-  if (!secret.startsWith('spd_live_')) throw new KeyError('Send an API key: Authorization: Bearer spd_live_…')
+  const secret = (h.startsWith('Bearer ') ? h.slice(7) : req.headers.get('x-api-key') ?? '').trim()
+  if (!secret.startsWith('spd_live_')) throw new KeyError('Send an API key: Authorization: Bearer spd_live_… (or x-api-key)')
   const s = await getSecret<{ keyId: string }>('apikey', sha256(secret))
   if (!s) throw new KeyError('Unknown API key')
   const key = await readState((d) => d.apiKeys.find((k) => k.id === s.keyId && !k.deletedAt))
