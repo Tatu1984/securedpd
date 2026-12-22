@@ -22,6 +22,8 @@ export type Role =
   | 'auditor'
   | 'emergency_officer'
   | 'dpo'
+  /** Automated server work (simulation, scheduled jobs, device ingest). Never a person; never signs in. */
+  | 'system'
 
 export type EmployeeStatus = 'active' | 'suspended' | 'terminated' | 'on_leave'
 export type BiometricStatus = 'enrolled' | 'pending' | 're_enrol' | 'failed'

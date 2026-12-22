@@ -442,6 +442,7 @@ export function buildSeed(now = Date.now()): { db: DBState; personas: Persona[] 
     { ...base('ip-1', 300 * D), cidr: '10.20.0.0/16', label: 'HQ Campus LAN', addedBy: 'Arjun Banerjee' },
     { ...base('ip-2', 300 * D), cidr: '172.16.40.0/24', label: 'Corporate VPN pool', addedBy: 'Arjun Banerjee' },
     { ...base('ip-3', 120 * D), cidr: '103.21.58.0/24', label: 'Branch office — Salt Lake', addedBy: 'Sudipto Mitra' },
+    { ...base('ip-loopback', 120 * D), cidr: '127.0.0.0/8', label: 'This computer (local demo)', addedBy: 'Arjun Banerjee' },
   ]
   const breakGlass: BreakGlass[] = [
     { ...base('bg-1', 12 * D), requesterId: emp('p-super').id, reason: 'VPN outage — urgent revocation of a lost device', minutes: 30, ip: '49.37.12.88', status: 'expired', decidedBy: 'Sudipto Mitra', expiresAt: ago(12 * D - 30 * M) },
@@ -506,6 +507,7 @@ export function buildSeed(now = Date.now()): { db: DBState; personas: Persona[] 
       'Restore deleted records': mx({ institution_admin: 'full', super_admin: 'full' }),
       'IP allowlist / break-glass': mx({ institution_admin: 'full', cso: 'full', auditor: 'read' }),
       'Retention policies': mx({ auditor: 'read', dpo: 'full' }),
+      ...buildMatrixDefaults(),
     },
   }
 
@@ -558,4 +560,17 @@ export function buildSeed(now = Date.now()): { db: DBState; personas: Persona[] 
   restoreRequests.push({ ...base('rq-1', 20 * M), auditId: 'aud-del-3', entityType: 'vehicle', entityId: vehicles[143].id, entityLabel: vehicles[143].plate, collection: 'vehicles', requestedBy: { id: emp('p-admin').id, name: 'Ananya Rao' }, note: 'This plate is not a duplicate — owner still active', status: 'pending', decidedBy: null, decidedAt: null })
 
   return { db, personas }
+}
+
+const MATRIX_ROLES: Role[] = ['super_admin', 'institution_admin', 'cso', 'security_supervisor', 'security_officer', 'department_head', 'reporting_manager', 'employee', 'receptionist', 'auditor', 'emergency_officer', 'dpo']
+type Lvl = 'full' | 'read' | 'scoped' | 'self' | 'none'
+/** Modules added when permissions became server-enforced; also used to upgrade older databases. */
+export function buildMatrixDefaults(): Record<string, Record<Role, Lvl>> {
+  const mx = (vals: Partial<Record<Role, Lvl>>) => Object.fromEntries(MATRIX_ROLES.map((ro) => [ro, vals[ro] ?? 'none'])) as Record<Role, Lvl>
+  return {
+    'Vehicles & parking': mx({ institution_admin: 'full', cso: 'full', security_supervisor: 'full', security_officer: 'read', auditor: 'read' }),
+    'Cameras & workstations': mx({ super_admin: 'read', institution_admin: 'full', cso: 'full', security_supervisor: 'read', security_officer: 'read', auditor: 'read' }),
+    'Settings & integrations': mx({ super_admin: 'full', institution_admin: 'full', cso: 'read', auditor: 'read', dpo: 'read' }),
+    Reports: mx({ super_admin: 'read', institution_admin: 'full', cso: 'full', security_supervisor: 'read', department_head: 'scoped', auditor: 'full', dpo: 'read' }),
+  }
 }

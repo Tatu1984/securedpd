@@ -25,6 +25,10 @@ interface Store {
   me: Persona | null
   /** Whether demo persona sign-in is enabled on this server. */
   demoLogin: boolean
+  /** Set when the console is opened from a network outside the IP allowlist (the IP address). */
+  ipBlocked: string | null
+  /** Whether this server runs the simulation (off in production by default). */
+  simulationAvailable: boolean
   signedIn: boolean
   simulation: boolean
   hydrated: boolean
@@ -46,6 +50,8 @@ export const useStore = create<Store>()((set, get) => ({
   personaId: 'p-cso',
   me: null,
   demoLogin: false,
+  ipBlocked: null,
+  simulationAvailable: false,
   signedIn: false,
   simulation: isBrowser ? localStorage.getItem('securedpd-sim') !== 'off' : false,
   hydrated: false,
@@ -63,8 +69,8 @@ export const useStore = create<Store>()((set, get) => ({
       fetch('/api/v1/auth/me').then((r) => (r.ok ? r.json() : null)).catch(() => null),
       fetch('/api/v1/auth/personas').then((r) => (r.ok ? r.json() : [])).catch(() => []),
     ])
-    set({ personas, demoLogin: !!cfg.demoLogin, signedIn: !!me, personaId: me?.personaId ?? get().personaId, me: me?.persona ?? null })
-    if (me) await get().refresh()
+    set({ personas, demoLogin: !!cfg.demoLogin, signedIn: !!me, personaId: me?.personaId ?? get().personaId, me: me?.persona ?? null, ipBlocked: me?.ipBlocked ?? null, simulationAvailable: !!me?.simulation })
+    if (me && !me.ipBlocked) await get().refresh()
     set({ hydrated: true })
   },
   refresh: async () => {
@@ -75,6 +81,12 @@ export const useStore = create<Store>()((set, get) => ({
       if (inDeviceMode()) throw new DeviceRevoked((await r.json().catch(() => ({}))).error ?? 'This phone is no longer authorised')
       handleAuthLost(); return
     }
+    if (r.status === 403) {
+      const body = await r.json().catch(() => ({}))
+      if (body.kind === 'ip_blocked') set({ ipBlocked: body.ip ?? 'this network' })
+      return
+    }
+    if (get().ipBlocked) set({ ipBlocked: null })
     if (!r.ok) return
     applyState((await r.json()) as StatePayload)
   },
@@ -88,15 +100,15 @@ export const useStore = create<Store>()((set, get) => ({
     const r = await fetch('/api/v1/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ personaId }) })
     if (!r.ok) throw new ValidationError((await r.json().catch(() => ({}))).error ?? 'Sign-in failed')
     const me = await fetch('/api/v1/auth/me').then((x) => (x.ok ? x.json() : null)).catch(() => null)
-    set({ personaId, me: me?.persona ?? null, signedIn: true, db: null, version: 0 })
-    await get().refresh()
+    set({ personaId, me: me?.persona ?? null, signedIn: true, db: null, version: 0, ipBlocked: me?.ipBlocked ?? null, simulationAvailable: !!me?.simulation })
+    if (!me?.ipBlocked) await get().refresh()
   },
   /** After a phone-approved sign-in the session cookie is set; load who we are and the state. */
   signedInWithPhone: async () => {
     const me = await fetch('/api/v1/auth/me').then((x) => (x.ok ? x.json() : null)).catch(() => null)
     if (!me) throw new ValidationError('Sign-in did not complete')
-    set({ personaId: me.personaId, me: me.persona, signedIn: true, db: null, version: 0 })
-    await get().refresh()
+    set({ personaId: me.personaId, me: me.persona, signedIn: true, db: null, version: 0, ipBlocked: me.ipBlocked ?? null, simulationAvailable: !!me.simulation })
+    if (!me.ipBlocked) await get().refresh()
     return me.persona as Persona
   },
   signOut: async () => {
@@ -192,6 +204,7 @@ export function getActor(): Persona {
     const e = pid.startsWith('emp:') ? s.db?.employees.find((x) => x.id === pid.slice(4)) : undefined
     const p: Persona = e ? { id: pid, employeeId: e.id, name: e.name, role: e.role, title: e.designation, ip: '', geo: requestCtx.geo, device: { id: '', label: '' }, site: e.site }
       : pid === 'anon' ? { id: 'anon', employeeId: '', name: 'Unauthenticated user', role: 'employee', title: 'Not signed in', ip: '', geo: requestCtx.geo, device: { id: '', label: '' }, site: '' }
+      : pid.startsWith('system') ? { id: pid, employeeId: '', name: pid === 'system' ? 'SecuredPD system' : `SecuredPD · ${pid.slice(7)}`, role: 'system', title: 'Automated', ip: '', geo: requestCtx.geo, device: { id: '', label: '' }, site: 'HQ Campus' }
       : s.personas.find((x) => x.id === pid) ?? s.personas[0]
     return { ...p, ip: requestCtx.ip, geo: requestCtx.geo, device: { id: requestCtx.deviceId, label: requestCtx.deviceLabel } }
   }
@@ -329,6 +342,7 @@ export const ROLE_LABEL: Record<Role, string> = {
   auditor: 'Auditor',
   emergency_officer: 'Emergency Response Officer',
   dpo: 'Data Protection Officer',
+  system: 'SecuredPD (automated)',
 }
 
 export function uid(prefix: string) {

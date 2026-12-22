@@ -31,11 +31,26 @@ export function clearSessionCookie(res: NextResponse) {
   res.cookies.set(COOKIE, '', { httpOnly: true, sameSite: 'lax', path: '/', maxAge: 0 })
 }
 
-/** Client IP from the proxy chain (BR-018: only the first hop recorded by our own proxy is trusted). */
+let warned = false
+/**
+ * The caller's IP address, which the allowlist and the audit trail rely on.
+ * 1. server.js stamps the socket address with a per-process secret: trusted as is.
+ * 2. Behind reverse proxies (SPD_TRUSTED_PROXY_HOPS=n): the address the outermost trusted proxy saw.
+ * 3. Plain `next dev` / `next start`: Next's own X-Forwarded-For, which a client can forge — logged as unverified.
+ */
 export function clientIp(req: NextRequest) {
-  const xff = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim()
-  const ip = xff || req.headers.get('x-real-ip') || '127.0.0.1'
-  return ip === '::1' ? '127.0.0.1' : ip.replace(/^::ffff:/, '')
+  const norm = (ip: string) => (ip === '::1' ? '127.0.0.1' : ip.replace(/^::ffff:/, ''))
+  const edge = process.env.SPD_EDGE_TOKEN
+  const stamped = req.headers.get('x-spd-client-ip')
+  if (edge && stamped && req.headers.get('x-spd-edge') === edge) return norm(stamped)
+  const chain = (req.headers.get('x-forwarded-for') ?? '').split(',').map((x) => x.trim()).filter(Boolean)
+  const hops = Number(process.env.SPD_TRUSTED_PROXY_HOPS ?? 0)
+  if (hops > 0 && chain.length >= hops) return norm(chain[chain.length - hops])
+  if (!warned && process.env.NODE_ENV === 'production') {
+    warned = true
+    console.warn('[securedpd] client IPs are not verified: run through server.js or set SPD_TRUSTED_PROXY_HOPS behind a proxy')
+  }
+  return norm(chain[chain.length - 1] ?? '127.0.0.1')
 }
 function isPrivate(ip: string) {
   return /^(10\.|127\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|fc|fd|fe80)/i.test(ip)
@@ -70,6 +85,14 @@ export function contextFor(req: NextRequest, personaId: string, devId: string | 
   return { personaId, ip, geo: geoFor(ip), deviceLabel: deviceLabel(req.headers.get('user-agent') ?? ''), deviceId: app?.deviceId ?? devId ?? 'dev-web-unknown', appUserId: app?.userId ?? null, appDeviceId: app?.deviceId ?? null }
 }
 
+/** Simulated events and walk-through scenarios. Off in production unless SPD_SIMULATION=on. */
+export function simulationEnabled() {
+  const v = (process.env.SPD_SIMULATION ?? '').toLowerCase()
+  if (['on', 'true', '1'].includes(v)) return true
+  if (['off', 'false', '0'].includes(v)) return false
+  return process.env.NODE_ENV !== 'production'
+}
+
 /** Demo persona sign-in (no proof of identity) is for demos only. Off in production unless SPD_DEMO_LOGIN=on. */
 export function demoLoginEnabled() {
   const v = (process.env.SPD_DEMO_LOGIN ?? '').toLowerCase()
@@ -81,7 +104,7 @@ export function demoLoginEnabled() {
 export function errorResponse(e: unknown) {
   const err = e as Error & { kind?: string }
   const kind = err.kind ?? 'server'
-  const status = kind === 'validation' ? 422 : kind === 'permission' ? 403 : kind === 'auth' ? 401 : 500
+  const status = kind === 'validation' ? 422 : kind === 'permission' || kind === 'ip_blocked' ? 403 : kind === 'auth' ? 401 : 500
   if (status === 500) console.error('[securedpd]', err)
-  return NextResponse.json({ error: err.message ?? 'Server error', kind }, { status })
+  return NextResponse.json({ error: err.message ?? 'Server error', kind, ...((err as { ip?: string }).ip ? { ip: (err as { ip?: string }).ip } : {}) }, { status })
 }

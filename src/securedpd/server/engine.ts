@@ -4,6 +4,8 @@ import { ValidationError, PermissionError } from '../data/errors'
 import type { AuditRecord, DBState, Persona, Role } from '../data/types'
 import { buildSeed } from '../data/seed'
 import { installCampusPlans } from '../data/floorplans'
+import { checkAction } from './policy'
+import { buildMatrixDefaults } from '../data/seed'
 import { ensureSchema, loadAll, seedAll, persist, COLLECTIONS, type Loaded } from './db'
 // Register every action (side-effect imports).
 import '../services/people'
@@ -48,19 +50,36 @@ async function ensureLoaded() {
   await upgrade()
 }
 
-/** One-time data upgrades for databases seeded by an older build. */
+/** One-time data upgrades for databases seeded by an older build. Each step is idempotent. */
 async function upgrade() {
   const before = snapshot()
-  if (before.floorPlans.length) return
-  // Floor plans arrived after the first seed: draw the campus and place zones, doors, cameras and people on it.
-  const placed = installCampusPlans(before, new Date().toISOString())
-  const after = { ...before, ...placed }
+  let after = before
+  const notes: string[] = []
+  if (!after.floorPlans.length) {
+    // Floor plans arrived after the first seed: draw the campus and place zones, doors, cameras and people on it.
+    after = { ...after, ...installCampusPlans(after, new Date().toISOString()) }
+    notes.push('floor plans')
+  }
+  // New role-matrix modules (server-enforced permissions): add any that are missing, with their defaults.
+  const defaults = buildMatrixDefaults()
+  const missing = Object.keys(defaults).filter((m) => !after.settings.roleMatrix[m])
+  if (missing.length) {
+    after = { ...after, settings: { ...after.settings, roleMatrix: { ...after.settings.roleMatrix, ...Object.fromEntries(missing.map((m) => [m, defaults[m]])) } } }
+    notes.push(`role modules: ${missing.join(', ')}`)
+  }
+  // The allowlist is enforced now: keep this computer allowed so a local demo cannot lock itself out.
+  if (!after.ipRules.some((r) => r.cidr === '127.0.0.0/8')) {
+    const now = new Date().toISOString()
+    after = { ...after, ipRules: [...after.ipRules, { id: 'ip-loopback', createdAt: now, updatedAt: now, cidr: '127.0.0.0/8', label: 'This computer (local demo)', addedBy: 'SecuredPD upgrade' }] }
+    notes.push('loopback allowlist rule')
+  }
+  if (after === before) return
   const newVer = mem.version + 1
   const delta = computeDelta(before, after, newVer)
   await persist(delta.rows, delta.removed, delta.audit, newVer)
   useStore.setState({ db: after })
   mem.version = newVer
-  console.log(`[securedpd] installed ${placed.floorPlans.length} floor plans (v${newVer})`)
+  console.log(`[securedpd] upgraded data (v${newVer}): ${notes.join('; ')}`)
 }
 
 export async function reseed() {
@@ -74,29 +93,7 @@ export async function reseed() {
   })
 }
 
-// ---------- authorisation ----------
-const ADMIN: Role[] = ['super_admin', 'institution_admin', 'cso']
-const ACTION_ROLES: Record<string, Role[]> = {
-  'ops.updateSettings': [...ADMIN, 'dpo'],
-  'ops.createApiKey': ADMIN,
-  'ops.revokeApiKey': ADMIN,
-  'people.deleteEmployee': ADMIN,
-  'people.setEmployeeStatus': [...ADMIN, 'security_supervisor'],
-  'people.createDepartment': ADMIN,
-  'people.deleteDepartment': ADMIN,
-  'access.createRule': [...ADMIN, 'department_head'],
-  'access.lockdownZone': [...ADMIN, 'security_supervisor'],
-  'ops.startEmergency': [...ADMIN, 'emergency_officer', 'security_supervisor'],
-  'ops.closeEmergency': [...ADMIN, 'emergency_officer', 'security_supervisor'],
-  'audit.addIpRule': ADMIN,
-  'audit.removeIpRule': ADMIN,
-  'audit.decideBreakGlass': ['cso'],
-  'plans.create': ADMIN,
-  'plans.update': ADMIN,
-  'plans.delete': ADMIN,
-  'plans.saveLayout': ADMIN,
-  'people.issueBindingCode': [...ADMIN, 'security_supervisor'],
-}
+// ---------- authorisation: console callers follow the role matrix (policy.ts) ----------
 // What a bound phone may do, and only as its own employee. The employee comes from the phone's signed
 // device token, never from the request. Each rule checks that the arguments refer to that employee.
 type AppRule = (args: unknown[], uid: string, d: DBState) => boolean
@@ -153,6 +150,7 @@ export function personaOf(id: string): Persona | undefined {
   const s = useStore.getState()
   const p = s.personas.find((x) => x.id === id)
   if (p) return p
+  if (id.startsWith('system')) return { id, employeeId: '', name: id === 'system' ? 'SecuredPD system' : `SecuredPD · ${id.slice(7)}`, role: 'system', title: 'Automated', ip: '', geo: { city: '', country: '' }, device: { id: '', label: '' }, site: 'HQ Campus' }
   if (!id.startsWith('emp:') || !s.db) return undefined
   const e = s.db.employees.find((x) => x.id === id.slice(4) && !x.deletedAt)
   if (!e) return undefined
@@ -173,8 +171,8 @@ export async function execute(name: string, args: unknown[], ctx: RequestContext
       } else {
         const who = personaOf(ctx.personaId)
         if (!who) throw new PermissionError('Your account is no longer active')
-        const allowed = ACTION_ROLES[name]
-        if (allowed && !allowed.includes(who.role)) throw new PermissionError('Your role is not allowed to do this')
+        const why = checkAction(name, args, useStore.getState().db as DBState, who)
+        if (why) throw new PermissionError(why)
       }
     }
     const before = snapshot()

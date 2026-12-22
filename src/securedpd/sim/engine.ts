@@ -133,7 +133,7 @@ export function startSimulation() {
   if (!timer) {
     timer = setInterval(() => {
       const s = useStore.getState()
-      if (!s.simulation || !s.signedIn || !s.db || document.hidden) return
+      if (!s.simulation || !s.simulationAvailable || !s.signedIn || !s.db || s.ipBlocked || document.hidden) return
       simTick().then(undefined, () => {})
     }, 6000)
   }

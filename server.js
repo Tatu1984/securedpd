@@ -13,8 +13,14 @@ const port = parseInt(process.env.PORT || '3000', 10);
 const app = next({ dev, hostname, port });
 const handle = app.getRequestHandler();
 
+// The real client address for SecuredPD's IP allowlist and audit trail. A client can forge X-Forwarded-For,
+// but not the socket: stamp the socket address with a secret only this process knows (src/securedpd/server/http.ts).
+process.env.SPD_EDGE_TOKEN = require('crypto').randomBytes(24).toString('hex');
+
 app.prepare().then(() => {
   const httpServer = createServer((req, res) => {
+    req.headers['x-spd-client-ip'] = req.socket.remoteAddress || '';
+    req.headers['x-spd-edge'] = process.env.SPD_EDGE_TOKEN;
     const parsedUrl = parse(req.url, true);
     handle(req, res, parsedUrl);
   });

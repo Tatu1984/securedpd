@@ -1,12 +1,15 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { execute, stateSince, readState, reseed, personaOf } from '@/securedpd/server/engine'
 import { attemptAuditTamper } from '@/securedpd/server/db'
-import { signSession, readSession, setSessionCookie, clearSessionCookie, contextFor, ensureDeviceCookie, deviceId, errorResponse, demoLoginEnabled, clientIp, geoFor, deviceLabel } from '@/securedpd/server/http'
+import { signSession, readSession, setSessionCookie, clearSessionCookie, contextFor, ensureDeviceCookie, deviceId, errorResponse, demoLoginEnabled, simulationEnabled, clientIp, geoFor, deviceLabel } from '@/securedpd/server/http'
 import { readDeviceToken, storeBindingCode, checkBindingCode, storeDeviceKey, issueNonce, openDeviceSession, AuthError } from '@/securedpd/server/device-auth'
 import { startLogin, collect, pendingFor, decide, findAccount } from '@/securedpd/server/login-requests'
+import { filterPayload, consoleAllowedFrom, type Viewer } from '@/securedpd/server/policy'
+import { rateLimit } from '@/securedpd/server/secrets'
 import { action } from '@/securedpd/data/action'
 import { recordAudit } from '@/securedpd/data/store'
-import type { Device } from '@/securedpd/data/types'
+import type { DBState, Device } from '@/securedpd/data/types'
+import type { StatePayload } from '@/securedpd/data/store'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -21,14 +24,35 @@ type Ctx = { params: Promise<{ path: string[] }> }
 const fail = (message: string, kind: 'auth' | 'validation' | 'permission') => Object.assign(new Error(message), { kind })
 const SERVER_ONLY = /^(auth\.|audit\.tamperAttempt$)/
 
-async function requireSession(req: NextRequest) {
+/**
+ * A console session. Unless `allowBlocked`, the request must come from an allowlisted network or carry an
+ * approved break-glass for this person and IP (AUD-010). A blocked request is audited once an hour per session.
+ */
+async function requireSession(req: NextRequest, opts: { allowBlocked?: boolean } = {}) {
   const s = await readSession(req)
   if (!s) throw fail('Please sign in', 'auth')
-  const active = await readState((d) => d.sessions.some((x) => x.id === s.sid && !x.endedAt))
-  if (!active) throw fail('Your session was ended. Please sign in again.', 'auth')
-  if (!personaOf(s.pid)) throw fail('Your account is no longer active', 'auth')
-  return s
+  const ip = clientIp(req)
+  const st = await readState((d) => {
+    const p = personaOf(s.pid)
+    return { active: d.sessions.some((x) => x.id === s.sid && !x.endedAt), p, allowed: !!p && (p.role === 'system' || consoleAllowedFrom(ip, p.employeeId, d)) }
+  })
+  if (!st.active) throw fail('Your session was ended. Please sign in again.', 'auth')
+  if (!st.p) throw fail('Your account is no longer active', 'auth')
+  if (!st.allowed && !opts.allowBlocked) {
+    if (await rateLimit(`ipblock:${s.sid}:${ip}`, 1, 3600)) {
+      await execute('audit.log', [{ action: 'IP_BLOCKED', entity: { type: 'ip', id: ip, label: `${ip} — console blocked (not on the allowlist)` }, reason: 'Admin console request from a network outside the IP allowlist', result: 'denied' }], contextFor(req, s.pid, deviceId(req)), { internal: true }).catch(() => {})
+    }
+    throw Object.assign(new Error(`This network (${ip}) is not approved for the console. Request break-glass access, or connect from the campus network or VPN.`), { kind: 'ip_blocked', ip })
+  }
+  return { ...s, blocked: !st.allowed }
 }
+
+/** What the caller may see (policy.ts decides per role; phones see their owner's records). */
+async function viewerOf(pid: string, device: boolean): Promise<Viewer> {
+  const p = personaOf(pid)!
+  return { role: p.role, employeeId: p.employeeId, device }
+}
+const visible = (payload: StatePayload, v: Viewer) => readState((d: DBState) => filterPayload(payload, d, v))
 
 /** A bound phone: its token must be valid AND the phone and its owner still active (revocation is immediate). */
 async function requireDevice(req: NextRequest) {
@@ -44,10 +68,10 @@ async function requireDevice(req: NextRequest) {
 }
 
 /** Either a console session or a bound phone. */
-async function requireCaller(req: NextRequest) {
+async function requireCaller(req: NextRequest, opts: { allowBlocked?: boolean } = {}) {
   const dev = await requireDevice(req)
   if (dev) return { kind: 'device' as const, ...dev, pid: `emp:${dev.userId}` }
-  const s = await requireSession(req)
+  const s = await requireSession(req, opts)
   return { kind: 'console' as const, ...s }
 }
 
@@ -65,9 +89,9 @@ export async function GET(req: NextRequest, { params }: Ctx) {
     if (path === 'auth/config') return NextResponse.json({ demoLogin: demoLoginEnabled() })
     if (path === 'auth/personas') return NextResponse.json(demoLoginEnabled() ? await readState((_d, p) => p) : [])
     if (path === 'auth/me') {
-      const s = await requireSession(req)
+      const s = await requireSession(req, { allowBlocked: true })
       const p = personaOf(s.pid)!
-      return NextResponse.json({ personaId: s.pid, sessionId: s.sid, name: p.name, role: p.role, persona: { ...p, ip: clientIp(req), geo: geoFor(clientIp(req)), device: { id: deviceId(req) ?? '', label: deviceLabel(req.headers.get('user-agent') ?? '') } } })
+      return NextResponse.json({ personaId: s.pid, sessionId: s.sid, name: p.name, role: p.role, ipBlocked: s.blocked ? clientIp(req) : null, simulation: simulationEnabled(), persona: { ...p, ip: clientIp(req), geo: geoFor(clientIp(req)), device: { id: deviceId(req) ?? '', label: deviceLabel(req.headers.get('user-agent') ?? '') } } })
     }
     if (path === 'auth/status') {
       const id = req.nextUrl.searchParams.get('id') ?? ''
@@ -87,9 +111,9 @@ export async function GET(req: NextRequest, { params }: Ctx) {
       return res
     }
     if (path === 'state') {
-      await requireCaller(req)
+      const c = await requireCaller(req)
       const since = Number(req.nextUrl.searchParams.get('since') ?? 0)
-      return NextResponse.json(await stateSince(since))
+      return NextResponse.json(await visible(await stateSince(since), await viewerOf(c.pid, c.kind === 'device')))
     }
     if (path === 'device/requests') {
       const t = await requireDevice(req)
@@ -181,12 +205,24 @@ export async function POST(req: NextRequest, { params }: Ctx) {
 
     // ---------- actions ----------
     if (path === 'actions') {
-      const c = await requireCaller(req)
-      const { name, args } = await req.json()
+      const body = await req.json()
+      const { name, args } = body
       if (typeof name !== 'string' || !Array.isArray(args)) throw fail('Bad request', 'validation')
       if (SERVER_ONLY.test(name)) throw fail('Not allowed', 'permission')
-      const ctx = c.kind === 'device' ? contextFor(req, c.pid, null, c) : contextFor(req, c.pid, deviceId(req))
-      const { result, payload } = await execute(name, args, ctx)
+      // From a blocked network the only thing a console user can do is ask for break-glass access.
+      const c = await requireCaller(req, { allowBlocked: name === 'audit.requestBreakGlass' })
+      let ctx = c.kind === 'device' ? contextFor(req, c.pid, null, c) : contextFor(req, c.pid, deviceId(req))
+      let internal = false
+      if (name.startsWith('sim.')) {
+        // Simulated cameras, gates and sign-ins act as the system, not as whoever has a console open.
+        if (c.kind === 'device' || !simulationEnabled()) throw fail('The simulation is turned off on this server', 'permission')
+        const who = personaOf(c.pid)?.name ?? 'unknown'
+        ctx = { ...ctx, personaId: name === 'sim.scenario' ? `system:simulation (started by ${who})` : 'system:simulation' }
+        internal = true
+      }
+      const executed = await execute(name, args, ctx, { internal })
+      const result = executed.result
+      const payload = await visible(executed.payload, await viewerOf(c.pid, c.kind === 'device'))
       // Binding codes are shown to the administrator once; only a salted hash is kept, outside the shared state.
       if (name === 'people.issueBindingCode') await storeBindingCode(String(args[0]), String((result as { code: string }).code), personaOf(c.pid)?.name ?? c.pid)
       return NextResponse.json({ result: result ?? null, ...payload })

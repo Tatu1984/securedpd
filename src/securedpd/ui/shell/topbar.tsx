@@ -31,6 +31,7 @@ function title(path: string) {
 }
 
 export function Topbar({ onWalkthrough }: { onWalkthrough: () => void }) {
+  const simAvailable = useStore((s) => s.simulationAvailable)
   const path = usePathname()
   const router = useRouter()
   const persona = usePersona()
@@ -92,7 +93,7 @@ export function Topbar({ onWalkthrough }: { onWalkthrough: () => void }) {
 
       <Tooltip>
         <TooltipTrigger asChild>
-          <Button variant="outline" className="glass h-10 rounded-xl" onClick={onWalkthrough}><Wand2 className="size-4" /><span className="hidden xl:inline">Walk-through</span></Button>
+          {simAvailable && <Button variant="outline" className="glass h-10 rounded-xl" onClick={onWalkthrough}><Wand2 className="size-4" /><span className="hidden xl:inline">Walk-through</span></Button>}
         </TooltipTrigger>
         <TooltipContent>Run a guided scenario (biometrics, ALPR, incidents…)</TooltipContent>
       </Tooltip>
