@@ -79,6 +79,7 @@ export const ACTION_POLICY: Record<string, Policy> = {
   'ops.saveReportRun': { modules: [REP], level: 'read' }, 'ops.createSchedule': full(REP), 'ops.updateReportSchedule': full(REP), 'ops.deleteReportSchedule': full(REP),
   // server-only
   'sim.tick': 'system', 'sim.presence': 'system', 'sim.vehicle': 'system', 'sim.login': 'system', 'sim.scenario': 'system',
+  'jobs.run': 'system', 'jobs.touchSession': 'system',
   'auth.login': 'system', 'auth.loginFailed': 'system', 'auth.logout': 'system', 'auth.phoneDecision': 'system', 'audit.tamperAttempt': 'system',
 }
 

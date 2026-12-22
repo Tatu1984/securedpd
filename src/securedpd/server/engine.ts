@@ -16,6 +16,7 @@ import '../services/ops'
 import '../services/audit-admin'
 import '../services/misc'
 import '../services/floorplans'
+import '../services/jobs'
 import '../sim/engine'
 
 type Mem = { loaded: Loaded | null; version: number; tombstones: { collection: string; id: string; ver: number }[]; queue: Promise<unknown> }
@@ -48,6 +49,27 @@ async function ensureLoaded() {
   mem.tombstones = []
   useStore.setState({ db: l!.db, personas: l!.personas, hydrated: true })
   await upgrade()
+  startScheduler()
+}
+
+declare global {
+  // eslint-disable-next-line no-var
+  var __spdJobs: ReturnType<typeof setInterval> | undefined
+}
+/**
+ * Scheduled jobs every 30 s in this server process (expiries, escalation, idle sessions, retention, reports).
+ * One process owns the state: run one SecuredPD server per database. SPD_JOBS=off disables the scheduler.
+ */
+function startScheduler() {
+  if (global.__spdJobs || (process.env.SPD_JOBS ?? '').toLowerCase() === 'off') return
+  const ctx: RequestContext = { personaId: 'system:scheduler', ip: '127.0.0.1', geo: { city: 'Server', country: '—' }, deviceLabel: 'SecuredPD server', deviceId: 'server' }
+  const tick = () => execute('jobs.run', [], ctx, { internal: true }).then(({ result }) => {
+    const r = result as Record<string, unknown>
+    const did = Object.entries(r).filter(([, v]) => (typeof v === 'number' ? v > 0 : v && typeof v === 'object' && Object.values(v).some((x) => Number(x) > 0)))
+    if (did.length) console.log('[securedpd] jobs:', JSON.stringify(Object.fromEntries(did)))
+  }).catch((e) => console.error('[securedpd] jobs failed', e))
+  global.__spdJobs = setInterval(tick, 30_000)
+  setTimeout(tick, 2_000)
 }
 
 /** One-time data upgrades for databases seeded by an older build. Each step is idempotent. */

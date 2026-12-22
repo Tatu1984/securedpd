@@ -44,7 +44,17 @@ async function requireSession(req: NextRequest, opts: { allowBlocked?: boolean }
     }
     throw Object.assign(new Error(`This network (${ip}) is not approved for the console. Request break-glass access, or connect from the campus network or VPN.`), { kind: 'ip_blocked', ip })
   }
+  touch(s.sid)
   return { ...s, blocked: !st.allowed }
+}
+
+/** Keeps a console session's last activity current (at most once a minute) so idle sessions can be ended. */
+const touched = new Map<string, number>()
+function touch(sid: string) {
+  const now = Date.now()
+  if ((touched.get(sid) ?? 0) > now - 60_000) return
+  touched.set(sid, now)
+  execute('jobs.touchSession', [sid], { personaId: 'system', ip: '127.0.0.1', geo: { city: 'Server', country: '—' }, deviceLabel: 'SecuredPD server', deviceId: 'server' }, { internal: true }).catch(() => {})
 }
 
 /** What the caller may see (policy.ts decides per role; phones see their owner's records). */
