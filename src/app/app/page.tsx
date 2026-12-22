@@ -7,12 +7,14 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { InputOTP, InputOTPGroup, InputOTPSlot } from '@/components/ui/input-otp'
-import { useStore, useDB, nowIso, patch, insert, recordAudit, uid } from '@/securedpd/data/store'
-import { Splash } from '@/securedpd/ui/shell/console-shell'
+import { useStore, useDB, nowIso, recordAudit, uid } from '@/securedpd/data/store'
+import { Splash, useBootstrap } from '@/securedpd/ui/shell/console-shell'
+import { setAppUser } from '@/securedpd/data/action'
+import { tapAccess, markNotificationRead } from '@/securedpd/services/misc'
 import { QR, registerVisitDialog } from '@/securedpd/ui/visitor-actions'
 import { Avatar, Pill, StatusBadge, Meter } from '@/securedpd/ui/kit'
 import { DialogHost, askReason, run, openForm } from '@/securedpd/ui/dialogs'
-import { evaluateAccess, effectivePermissions, submitAccessRequest, cancelAccessRequest } from '@/securedpd/services/access'
+import { effectivePermissions, submitAccessRequest, cancelAccessRequest } from '@/securedpd/services/access'
 import { bindDevice, markDeviceLost } from '@/securedpd/services/people'
 import { approveVisit } from '@/securedpd/services/ops'
 import { manualDecision, seatLabel } from '@/securedpd/services/vehicles'
@@ -34,6 +36,11 @@ export default function EmployeeApp() {
   const db = useStore((st) => st.db)
   const [app, setApp] = useAppState()
   const [tab, setTab] = React.useState<Tab>('pass')
+  const signedIn = useStore((st) => st.signedIn)
+  useBootstrap()
+  React.useEffect(() => { if (hydrated && !signedIn) location.href = '/login?next=/app' }, [hydrated, signedIn])
+  React.useEffect(() => { setAppUser(app.userId) }, [app.userId])
+  React.useEffect(() => { const t = setInterval(() => { const st = useStore.getState(); if (st.signedIn && !document.hidden) st.refresh().catch(() => {}) }, 3000); return () => clearInterval(t) }, [])
   if (!hydrated || !db) return <Splash />
   const me = db.employees.find((e) => e.id === app.userId)
   const device = db.devices.find((d) => d.id === app.deviceId)
@@ -82,12 +89,18 @@ function BindScreen({ onBound, device }: { onBound: (u: string, d: string) => vo
   const [stage, setStage] = React.useState<'idle' | 'attest' | 'done'>('idle')
   const bind = () => {
     setStage('attest')
-    setTimeout(() => {
-      const d = bindDevice(who, 'iPhone 15 Pro', 'iOS 18.2')
-      setStage('done')
-      toast.success('Phone bound', { description: 'Hardware key created · attestation passed · recorded in the audit trail' })
-      setTimeout(() => onBound(who, d.id), 600)
-    }, 1800)
+    setAppUser(who)
+    setTimeout(async () => {
+      try {
+        const d = await bindDevice(who, 'iPhone 15 Pro', 'iOS 18.2')
+        setStage('done')
+        toast.success('Phone bound', { description: 'Hardware key created · attestation passed · recorded in the audit trail' })
+        setTimeout(() => onBound(who, d.id), 600)
+      } catch (e) {
+        setStage('idle')
+        toast.error('Binding failed', { description: (e as Error).message })
+      }
+    }, 1500)
   }
   return (
     <div className="flex flex-1 flex-col px-6 py-6">
@@ -120,17 +133,8 @@ function PassTab({ meId }: { meId: string }) {
   const [door, setDoor] = React.useState('ap-ta-fin-1')
   const [result, setResult] = React.useState<{ allow: boolean; reason: string; zone: string } | null>(null)
   React.useEffect(() => { const t = setInterval(() => setLeft((l) => { if (l <= 1) { setToken(uid('tok')); return 30 } return l - 1 }), 1000); return () => clearInterval(t) }, [])
-  const tap = () => {
-    const ap = aps.find((a) => a.id === door)!
-    const z = zones.find((x) => x.id === ap.zoneId)
-    const d = evaluateAccess(meId, ap.zoneId)
-    recordAudit({ action: d.allow ? 'ACCESS_GRANTED' : 'ACCESS_DENIED', entity: { type: 'access_point', id: ap.id, label: ap.name }, reason: d.reason, result: d.allow ? 'success' : 'denied' })
-    if (d.allow) {
-      const p = useStore.getState().db!.presence.find((x) => x.personId === meId)
-      if (p) patch('presence', p.id, { zoneId: ap.zoneId, at: nowIso(), confidence: 'confirmed', source: 'Access point' }, { type: 'presence', silent: true })
-      else insert('presence', { id: uid('pr'), createdAt: nowIso(), updatedAt: nowIso(), personId: meId, visitId: null, zoneId: ap.zoneId, at: nowIso(), confidence: 'confirmed', source: 'Access point' }, { type: 'presence', label: 'Entered zone', action: 'PRESENCE' })
-    }
-    setResult({ allow: d.allow, reason: d.reason, zone: z?.name ?? '' })
+  const tap = async () => {
+    try { setResult(await tapAccess(meId, door)) } catch (e) { toast.error('Tap failed', { description: (e as Error).message }) }
   }
   return (
     <div className="space-y-4">
@@ -187,7 +191,7 @@ function VisitorsTab({ meId }: { meId: string }) {
 
 function InboxTab() {
   const notifs = useDB((d) => d.notifications.filter((n) => !n.deletedAt).slice(0, 25))
-  return <div className="space-y-2">{notifs.map((n) => <button key={n.id} onClick={() => patch('notifications', n.id, { read: true }, { type: 'notification', silent: true })} className={cn('w-full rounded-xl border p-3 text-left text-sm', !n.read && 'bg-accent/50')}><div className="flex justify-between"><b>{n.title}</b><span className="text-[11px] text-muted-foreground">{ago(n.createdAt)}</span></div><div className="text-xs text-muted-foreground">{n.body}</div></button>)}</div>
+  return <div className="space-y-2">{notifs.map((n) => <button key={n.id} onClick={() => { if (!n.read) markNotificationRead([n.id]).then(undefined, () => {}) }} className={cn('w-full rounded-xl border p-3 text-left text-sm', !n.read && 'bg-accent/50')}><div className="flex justify-between"><b>{n.title}</b><span className="text-[11px] text-muted-foreground">{ago(n.createdAt)}</span></div><div className="text-xs text-muted-foreground">{n.body}</div></button>)}</div>
 }
 
 function MeTab({ meId, deviceId, onSignOut }: { meId: string; deviceId: string; onSignOut: () => void }) {

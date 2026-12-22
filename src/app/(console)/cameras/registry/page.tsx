@@ -24,7 +24,7 @@ export default function Registry() {
       title: 'ONVIF discovery found 2 new cameras', description: 'Choose which to add. Default credentials are rejected; set unique credentials in Vault first.',
       fields: [{ name: 'add', label: 'Cameras to add', type: 'multiselect', required: true, options: [{ value: '10.30.2.71', label: 'Axis P3265-LVE', hint: '10.30.2.71' }, { value: '10.30.2.72', label: 'Hanwha XNV-8082R', hint: '10.30.2.72' }] }, { name: 'zoneId', label: 'Assign to zone', type: 'select', required: true, options: zones.filter((z) => !z.deletedAt).map((z) => ({ value: z.id, label: z.name })) }],
       submitText: 'Add selected',
-      onSubmit: (v) => run(() => (v.add as string[]).forEach((ip, i) => createCamera({ name: `${zones.find((z) => z.id === v.zoneId)?.name} · Cam N${i + 1}`, kind: 'cctv', vendor: i ? 'Hanwha' : 'Axis', ip, rtsp: `rtsp://${ip}:554/stream1`, zoneId: v.zoneId, accessPointId: null, location: zones.find((z) => z.id === v.zoneId)?.building ?? '', resolution: '2688×1520', fps: 25, image: 2, analytics: ['People count', 'Loitering', 'Obstruction'] })), { success: `${(v.add as string[]).length} cameras added` }),
+      onSubmit: (v) => run(() => Promise.all((v.add as string[]).map((ip, i) => createCamera({ name: `${zones.find((z) => z.id === v.zoneId)?.name} · Cam N${i + 1}`, kind: 'cctv', vendor: i ? 'Hanwha' : 'Axis', ip, rtsp: `rtsp://${ip}:554/stream1`, zoneId: v.zoneId, accessPointId: null, location: zones.find((z) => z.id === v.zoneId)?.building ?? '', resolution: '2688×1520', fps: 25, image: 2, analytics: ['People count', 'Loitering', 'Obstruction'] }))), { success: `${(v.add as string[]).length} cameras added` }),
     }), 1400)
   }
   return (
@@ -58,7 +58,7 @@ export default function Registry() {
           ...cameraActions(c, router).filter((a) => !['Open full screen', 'View camera activity'].includes(a.label)),
           { label: 'Remove camera…', icon: Trash2, destructive: true, onSelect: async () => { const r = await askReason({ title: `Remove ${c.name}?`, description: 'Recorded footage is kept per retention policy.', confirmText: 'Remove', destructive: true }); if (r) run(() => deleteCamera(c.id, r), { success: 'Camera removed' }) } },
         ]}
-        bulk={[{ label: 'Disable', icon: PowerOff, destructive: true, run: async (rows) => { const r = await askReason({ title: `Disable ${rows.length} cameras?`, confirmText: 'Disable', destructive: true }); if (r) run(() => rows.forEach((c) => setCameraEnabled(c.id, false, r)), { success: `${rows.length} cameras disabled` }) } }]}
+        bulk={[{ label: 'Disable', icon: PowerOff, destructive: true, run: async (rows) => { const r = await askReason({ title: `Disable ${rows.length} cameras?`, confirmText: 'Disable', destructive: true }); if (r) run(() => Promise.all(rows.map((c) => setCameraEnabled(c.id, false, r))), { success: `${rows.length} cameras disabled` }) } }]}
       />
     </div>
   )

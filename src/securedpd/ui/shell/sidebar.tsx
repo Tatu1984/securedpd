@@ -49,9 +49,9 @@ export function Sidebar() {
   const items = NAV.filter((n) => canSee(n, persona.role))
   const groups = ['Operations', 'Governance'] as const
 
-  const switchTo = (id: string) => {
+  const switchTo = async (id: string) => {
     const p = personas.find((x) => x.id === id)!
-    signIn(id)
+    try { await signIn(id) } catch (e) { toast.error('Could not switch persona', { description: (e as Error).message }); return }
     toast.success(`Signed in as ${p.name}`, { description: `${p.title} · ${p.ip} · ${p.device.label}` })
     router.push(homeFor(p.role))
   }
@@ -142,14 +142,14 @@ export function Sidebar() {
           <DropdownMenuItem
             className="gap-2.5 rounded-lg"
             onSelect={async () => {
-              const r = await confirmDialog({ title: 'Reset demo data?', description: 'All changes made in this browser — new records, edits, deletions and the audit trail — will be replaced with the original demo data.', confirmText: 'Reset data', destructive: true })
-              if (r.ok) { resetDemo(); toast.success('Demo data reset', { description: 'Everything is back to the original seed' }) }
+              const r = await confirmDialog({ title: 'Reset demo data?', description: 'The Neon database is wiped and re-seeded: all records, edits, deletions and the audit trail are replaced with the original demo data. Only the Super Administrator or CSO can do this.', confirmText: 'Reset data', destructive: true })
+              if (r.ok) { try { await resetDemo(); toast.success('Demo data reset', { description: 'The database was re-seeded with the original demo data' }) } catch (e) { toast.error('Reset not allowed', { description: (e as Error).message }) } }
             }}
           >
             <RotateCcw className="size-4 opacity-70" />Reset demo data
           </DropdownMenuItem>
           <DropdownMenuSeparator />
-          <DropdownMenuItem className="gap-2.5 rounded-lg text-danger focus:text-danger" onSelect={() => { signOut(); router.push('/login') }}><LogOut className="size-4" />Sign out</DropdownMenuItem>
+          <DropdownMenuItem className="gap-2.5 rounded-lg text-danger focus:text-danger" onSelect={async () => { await signOut(); router.push('/login') }}><LogOut className="size-4" />Sign out</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
 

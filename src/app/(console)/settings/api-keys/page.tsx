@@ -19,8 +19,8 @@ export default function ApiKeys() {
   const create = () => openForm({
     title: 'Create API key', fields: [{ name: 'name', label: 'What is it for?', required: true, placeholder: 'e.g. Payroll sync' }, { name: 'scopes', label: 'Scopes (least privilege)', type: 'multiselect', required: true, options: SCOPES.map((s) => ({ value: s, label: s })) }],
     submitText: 'Create key',
-    onSubmit: (v) => {
-      const out = createApiKey(String(v.name), v.scopes as string[])
+    onSubmit: async (v) => {
+      const out = await createApiKey(String(v.name), v.scopes as string[])
       setTimeout(() => openCustom((close) => (
         <DialogContent>
           <DialogHeader><DialogTitle>Copy your API key now</DialogTitle><DialogDescription>This is the only time the full key is shown. Store it in your secret manager.</DialogDescription></DialogHeader>

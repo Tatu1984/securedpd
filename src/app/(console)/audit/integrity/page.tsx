@@ -6,16 +6,18 @@ import { Button } from '@/components/ui/button'
 import { useDB } from '@/securedpd/data/store'
 import { CardTitle, Glass, ModuleNav, PageHeader, Pill } from '@/securedpd/ui/kit'
 import { confirmDialog } from '@/securedpd/ui/dialogs'
-import { verifyIntegrity, simulateTamper, repairTamperForDemo } from '@/securedpd/services/audit-admin'
+import { verifyIntegrity } from '@/securedpd/services/audit-admin'
+import { applyState, type StatePayload } from '@/securedpd/data/store'
 import { openAuditRecord } from '@/securedpd/ui/audit-list'
 import { dts } from '@/securedpd/lib/format'
 import { toast } from 'sonner'
 
 export default function Integrity() {
   const audit = useDB((d) => d.audit)
-  const [result, setResult] = React.useState<ReturnType<typeof verifyIntegrity> | null>(null)
+  const [result, setResult] = React.useState<Awaited<ReturnType<typeof verifyIntegrity>> | null>(null)
+  const [tamper, setTamper] = React.useState<{ blocked: boolean; message: string; seq: number } | null>(null)
   const [busy, setBusy] = React.useState(false)
-  const verify = () => { setBusy(true); setTimeout(() => { const r = verifyIntegrity(); setResult(r); setBusy(false); if (r.ok) toast.success('Audit trail intact', { description: `${r.checked} records verified` }); else toast.error('Tampering detected', { description: `Chain broken at record #${r.checked}` }) }, 900) }
+  const verify = async () => { setBusy(true); const r = await verifyIntegrity().then((x) => x, (e) => { toast.error('Verification failed', { description: (e as Error).message }); return null }); setBusy(false); if (!r) return; setResult(r); if (r.ok) toast.success('Audit trail intact', { description: `${r.checked} records verified` }); else toast.error('Tampering detected', { description: `Chain broken at record #${r.checked}` }) }
   const days = [...new Set(audit.map((a) => a.at.slice(0, 10)))].slice(-7).reverse()
   return (
     <div>
@@ -33,12 +35,12 @@ export default function Integrity() {
             <div className="mt-5 rounded-xl border border-danger/40 bg-danger-bg p-4 text-sm text-danger">Record #{result.brokenAt.seq} ({result.brokenAt.action} · {result.brokenAt.entity.label}) no longer matches its hash. A critical alert was sent to the CSO and Auditor. <button className="underline" onClick={() => openAuditRecord(result.brokenAt!)}>Inspect record</button></div>
           )}
           <div className="mt-6 rounded-xl border bg-muted/40 p-4">
-            <div className="flex items-center gap-2 text-sm font-semibold"><FlaskConical className="size-4" />Demonstrate tamper detection</div>
-            <p className="mt-1 text-sm text-muted-foreground">Simulate someone editing a record directly in the database (bypassing the application), then verify. Repair restores the demo chain.</p>
+            <div className="flex items-center gap-2 text-sm font-semibold"><FlaskConical className="size-4" />Try to tamper with the audit log</div>
+            <p className="mt-1 text-sm text-muted-foreground">Attempts a direct UPDATE on an audit row in the Neon database, bypassing the application — exactly what an attacker with database access would try. A database trigger refuses it, and the attempt itself is recorded.</p>
             <div className="mt-3 flex gap-2">
-              <Button variant="outline" size="sm" onClick={async () => { const r = await confirmDialog({ title: 'Simulate database tampering?', description: 'This edits one record’s reason directly, without updating its hash — exactly what an attacker with database access might do.', confirmText: 'Tamper with a record', destructive: true }); if (r.ok) { const t = simulateTamper(); setResult(null); toast.warning(`Record #${t.seq} edited directly`, { description: 'Now press “Verify now”' }) } }}>Tamper with a record</Button>
-              <Button variant="outline" size="sm" onClick={() => { repairTamperForDemo(); setResult(null); toast.success('Demo chain repaired') }}><Wrench className="size-4" />Repair demo chain</Button>
+              <Button variant="outline" size="sm" onClick={async () => { const r = await confirmDialog({ title: 'Attempt a direct database edit?', description: 'This sends a real UPDATE to the spd_audit table in Postgres.', confirmText: 'Attempt edit', destructive: true }); if (!r.ok) return; const res = await fetch('/api/v1/audit/tamper-test', { method: 'POST' }); const body = await res.json(); applyState(body as StatePayload); setTamper(body); if (body.blocked) toast.success('Database refused the edit', { description: body.message }); else toast.error('Edit was not blocked', { description: body.message }) }}><Wrench className="size-4" />Attempt direct edit</Button>
             </div>
+            {tamper && <div className={`mt-3 rounded-lg p-3 text-sm ${tamper.blocked ? 'bg-ok-bg text-ok' : 'bg-danger-bg text-danger'}`}><b>{tamper.blocked ? 'Blocked by Postgres' : 'Not blocked'}</b> · record #{tamper.seq}<div className="mono mt-1 text-xs opacity-80">{tamper.message}</div></div>}
           </div>
         </Glass>
         <Glass className="p-6">

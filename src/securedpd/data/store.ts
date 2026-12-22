@@ -1,16 +1,20 @@
-'use client'
+// Shared state for SecuredPD.
+// Server: holds the authoritative state loaded from Postgres; services mutate it inside the action engine.
+// Browser: a cache of the same state, filled from GET /api/v1/state and kept fresh by polling and action deltas.
 
 import { create } from 'zustand'
-import { persist, createJSONStorage } from 'zustand/middleware'
 import { useShallow } from 'zustand/react/shallow'
 import type { AuditChange, AuditRecord, CollectionName, Collections, DBState, Notification, Persona, Role } from './types'
-import { buildSeed } from './seed'
 import { hashRecord } from './hash'
+import { ValidationError, PermissionError } from './errors'
+import { setDeltaHandler, setAuthLostHandler, callAction } from './action'
 
-export class ValidationError extends Error {}
-export class PermissionError extends Error {}
+export { ValidationError, PermissionError }
 
 type Rec = { id: string; deletedAt?: string | null; deletedBy?: string | null; deleteReason?: string | null; updatedAt?: string }
+
+export interface DeltaRow { collection: string; id: string; data: unknown; removed?: boolean }
+export interface StatePayload { version: number; full?: boolean; db?: DBState; personas?: Persona[]; rows?: DeltaRow[]; audit?: AuditRecord[] }
 
 interface Store {
   db: DBState | null
@@ -19,73 +23,110 @@ interface Store {
   signedIn: boolean
   simulation: boolean
   hydrated: boolean
-  setHydrated: () => void
-  ensureSeed: () => void
-  resetDemo: () => void
-  signIn: (personaId: string) => void
-  signOut: () => void
+  version: number
+  bootstrap: () => Promise<void>
+  refresh: () => Promise<void>
+  resetDemo: () => Promise<void>
+  signIn: (personaId: string) => Promise<void>
+  signOut: () => Promise<void>
   setSimulation: (on: boolean) => void
 }
 
-export const useStore = create<Store>()(
-  persist(
-    (set, get) => ({
-      db: null,
-      personas: [],
-      personaId: 'p-cso',
-      signedIn: false,
-      simulation: true,
-      hydrated: false,
-      setHydrated: () => set({ hydrated: true }),
-      ensureSeed: () => {
-        if (!get().db) {
-          const { db, personas } = buildSeed()
-          set({ db, personas })
-        }
-      },
-      resetDemo: () => {
-        const { db, personas } = buildSeed()
-        set({ db, personas })
-      },
-      signIn: (personaId) => {
-        set({ personaId, signedIn: true })
-        const p = get().personas.find((x) => x.id === personaId)
-        if (p) {
-          recordAudit({ action: 'LOGIN', entity: { type: 'session', id: `ses-${Date.now()}`, label: `${p.name} signed in` }, changes: [] })
-          const db = get().db!
-          const now = new Date().toISOString()
-          set({
-            db: {
-              ...db,
-              logins: [
-                { id: `lg-${Date.now()}`, createdAt: now, updatedAt: now, userId: p.employeeId, username: `${p.name.toLowerCase().replace(' ', '.')}@hqcampus.in`, at: now, result: 'success', reason: null, method: 'passkey', channel: 'web', ip: p.ip, geo: { city: p.geo.city, region: 'West Bengal', country: p.geo.country, asn: p.ip.startsWith('10.') ? 'Private network' : 'AS24560 Bharti Airtel', lat: 22.5, lng: 88.4 }, userAgent: navigator.userAgent, deviceId: p.device.id, deviceLabel: p.device.label, risk: [] },
-                ...db.logins,
-              ],
-            },
-          })
-        }
-      },
-      signOut: () => {
-        const p = getActor()
-        recordAudit({ action: 'LOGOUT', entity: { type: 'session', id: `ses-${Date.now()}`, label: `${p.name} signed out` }, changes: [] })
-        set({ signedIn: false })
-      },
-      setSimulation: (on) => set({ simulation: on }),
-    }),
-    {
-      name: 'securedpd-demo-v1',
-      storage: createJSONStorage(() => localStorage),
-      partialize: (s) => ({ db: s.db, personas: s.personas, personaId: s.personaId, signedIn: s.signedIn, simulation: s.simulation }),
-      onRehydrateStorage: () => (state) => {
-        state?.ensureSeed()
-        state?.setHydrated()
-      },
-    },
-  ),
-)
+const isBrowser = typeof window !== 'undefined'
+
+export const useStore = create<Store>()((set, get) => ({
+  db: null,
+  personas: [],
+  personaId: 'p-cso',
+  signedIn: false,
+  simulation: isBrowser ? localStorage.getItem('securedpd-sim') !== 'off' : false,
+  hydrated: false,
+  version: 0,
+  bootstrap: async () => {
+    const [me, personas] = await Promise.all([
+      fetch('/api/v1/auth/me').then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      fetch('/api/v1/auth/personas').then((r) => (r.ok ? r.json() : [])).catch(() => []),
+    ])
+    set({ personas, signedIn: !!me, personaId: me?.personaId ?? get().personaId })
+    if (me) await get().refresh()
+    set({ hydrated: true })
+  },
+  refresh: async () => {
+    const since = get().db ? get().version : 0
+    const r = await fetch(`/api/v1/state?since=${since}`)
+    if (r.status === 401) { handleAuthLost(); return }
+    if (!r.ok) return
+    applyState((await r.json()) as StatePayload)
+  },
+  resetDemo: async () => {
+    const r = await fetch('/api/v1/admin/reset', { method: 'POST' })
+    if (!r.ok) throw new PermissionError((await r.json().catch(() => ({}))).error ?? 'Reset failed')
+    set({ db: null, version: 0 })
+    await get().refresh()
+  },
+  signIn: async (personaId) => {
+    const r = await fetch('/api/v1/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ personaId }) })
+    if (!r.ok) throw new ValidationError((await r.json().catch(() => ({}))).error ?? 'Sign-in failed')
+    set({ personaId, signedIn: true, db: null, version: 0 })
+    await get().refresh()
+  },
+  signOut: async () => {
+    await fetch('/api/v1/auth/logout', { method: 'POST' }).catch(() => {})
+    set({ signedIn: false, db: null, version: 0 })
+  },
+  setSimulation: (on) => {
+    if (isBrowser) localStorage.setItem('securedpd-sim', on ? 'on' : 'off')
+    set({ simulation: on })
+  },
+}))
+
+function handleAuthLost() {
+  if (!useStore.getState().signedIn) return
+  useStore.setState({ signedIn: false, db: null, version: 0 })
+  if (isBrowser && !location.pathname.startsWith('/login') && !location.pathname.startsWith('/pass')) {
+    location.href = '/login?ended=1'
+  }
+}
+
+/** Merge a state payload (full snapshot or delta) into the browser cache. */
+export function applyState(p: StatePayload) {
+  const s = useStore.getState()
+  if (p.full && p.db) {
+    useStore.setState({ db: p.db, personas: p.personas ?? s.personas, version: p.version })
+    return
+  }
+  if (!s.db) return
+  if (p.version <= s.version && !(p.rows?.length || p.audit?.length)) return
+  const next: DBState = { ...s.db }
+  for (const row of p.rows ?? []) {
+    if (row.collection === '__meta') {
+      if (row.id === 'settings') next.settings = row.data as DBState['settings']
+      continue
+    }
+    const name = row.collection as CollectionName
+    const list = (next[name] ?? []) as Rec[]
+    const idx = list.findIndex((x) => x.id === row.id)
+    let out: Rec[]
+    if (row.removed) out = list.filter((x) => x.id !== row.id)
+    else if (idx >= 0) { out = [...list]; out[idx] = row.data as Rec }
+    else out = [row.data as Rec, ...list]
+    ;(next as unknown as Record<string, unknown>)[name] = out
+  }
+  if (p.audit?.length) {
+    const have = new Set(next.audit.slice(-500).map((a) => a.id))
+    const add = p.audit.filter((a) => !have.has(a.id))
+    if (add.length) next.audit = [...next.audit, ...add].sort((a, b) => a.seq - b.seq)
+  }
+  useStore.setState({ db: next, version: Math.max(s.version, p.version) })
+}
+
+if (isBrowser) {
+  setDeltaHandler((payload) => applyState(payload as StatePayload))
+  setAuthLostHandler(handleAuthLost)
+}
 
 // ---------- selectors ----------
-/** Select from the demo DB. Arrays/objects are compared shallowly, so filtered lists don't cause render loops. */
+/** Select from the state. Arrays/objects are compared shallowly, so filtered lists don't cause render loops. */
 export function useDB<T>(selector: (db: DBState) => T): T {
   return useStore(useShallow((s) => selector(s.db as DBState)))
 }
@@ -100,8 +141,27 @@ export function useCollection<K extends CollectionName>(name: K, opts: { include
 export function db(): DBState {
   return useStore.getState().db as DBState
 }
+
+// ---------- request context (server) ----------
+export interface RequestContext { personaId: string; ip: string; geo: { city: string; country: string }; deviceLabel: string; deviceId: string; appUserId?: string | null }
+let requestCtx: RequestContext | null = null
+export function setRequestContext(ctx: RequestContext | null) {
+  requestCtx = ctx
+}
+export function getRequestContext() {
+  return requestCtx
+}
+
 export function getActor(): Persona {
   const s = useStore.getState()
+  if (requestCtx) {
+    if (requestCtx.appUserId) {
+      const e = s.db?.employees.find((x) => x.id === requestCtx!.appUserId)
+      if (e) return { id: `app-${e.id}`, employeeId: e.id, name: e.name, role: e.role, title: e.designation, ip: requestCtx.ip, geo: requestCtx.geo, device: { id: requestCtx.deviceId, label: requestCtx.deviceLabel }, site: e.site }
+    }
+    const p = s.personas.find((x) => x.id === requestCtx!.personaId) ?? s.personas[0]
+    return { ...p, ip: requestCtx.ip, geo: requestCtx.geo, device: { id: requestCtx.deviceId, label: requestCtx.deviceLabel } }
+  }
   return s.personas.find((p) => p.id === s.personaId) ?? s.personas[0]
 }
 export function usePersona(): Persona {
@@ -117,9 +177,13 @@ export interface AuditInput {
   sensitive?: boolean
   result?: AuditRecord['result']
 }
+/** Server: appends a hash-chained record. Browser: asks the server to log a UI event (exports, views…). */
 export function recordAudit(input: AuditInput): AuditRecord {
-  const s = useStore.getState()
-  const d = s.db as DBState
+  if (isBrowser) {
+    void callAction('audit.log', [input]).catch(() => {})
+    return null as unknown as AuditRecord
+  }
+  const d = useStore.getState().db as DBState
   const a = getActor()
   const last = d.audit[d.audit.length - 1]
   const rec: AuditRecord = {
@@ -142,7 +206,8 @@ export function recordAudit(input: AuditInput): AuditRecord {
     hash: '',
   }
   rec.hash = hashRecord(rec)
-  useStore.setState({ db: { ...(useStore.getState().db as DBState), audit: [...(useStore.getState().db as DBState).audit, rec] } })
+  const cur = useStore.getState().db as DBState
+  useStore.setState({ db: { ...cur, audit: [...cur.audit, rec] } })
   return rec
 }
 
@@ -158,7 +223,7 @@ export function diff(before: Record<string, unknown>, after: Record<string, unkn
   return out
 }
 
-// ---------- generic mutations ----------
+// ---------- generic mutations (server-side, inside the action engine) ----------
 function setCollection<K extends CollectionName>(name: K, list: Collections[K]) {
   const d = useStore.getState().db as DBState
   useStore.setState({ db: { ...d, [name]: list } })

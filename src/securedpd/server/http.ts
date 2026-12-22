@@ -1,0 +1,79 @@
+import { NextResponse, type NextRequest } from 'next/server'
+import { SignJWT, jwtVerify } from 'jose'
+import type { RequestContext } from '../data/store'
+
+const COOKIE = 'spd_session'
+const DEVICE_COOKIE = 'spd_device'
+
+function secret() {
+  const s = process.env.JWT_SECRET
+  if (!s && process.env.NODE_ENV === 'production') throw new Error('JWT_SECRET is not set')
+  return new TextEncoder().encode(s ?? 'dev-only-secret-key-min-32-chars-long!')
+}
+
+export async function signSession(sid: string, personaId: string) {
+  return new SignJWT({ sid, pid: personaId }).setProtectedHeader({ alg: 'HS256' }).setIssuedAt().setExpirationTime('12h').sign(secret())
+}
+export async function readSession(req: NextRequest): Promise<{ sid: string; pid: string } | null> {
+  const token = req.cookies.get(COOKIE)?.value
+  if (!token) return null
+  try {
+    const { payload } = await jwtVerify(token, secret())
+    return { sid: String(payload.sid), pid: String(payload.pid) }
+  } catch {
+    return null
+  }
+}
+export function setSessionCookie(res: NextResponse, token: string) {
+  res.cookies.set(COOKIE, token, { httpOnly: true, sameSite: 'lax', path: '/', secure: process.env.NODE_ENV === 'production', maxAge: 12 * 3600 })
+}
+export function clearSessionCookie(res: NextResponse) {
+  res.cookies.set(COOKIE, '', { httpOnly: true, sameSite: 'lax', path: '/', maxAge: 0 })
+}
+
+/** Client IP from the proxy chain (BR-018: only the first hop recorded by our own proxy is trusted). */
+export function clientIp(req: NextRequest) {
+  const xff = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim()
+  const ip = xff || req.headers.get('x-real-ip') || '127.0.0.1'
+  return ip === '::1' ? '127.0.0.1' : ip.replace(/^::ffff:/, '')
+}
+function isPrivate(ip: string) {
+  return /^(10\.|127\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|fc|fd|fe80)/i.test(ip)
+}
+export function geoFor(ip: string) {
+  return isPrivate(ip) ? { city: 'Local network', country: 'LAN' } : { city: 'Unknown', country: '—' }
+}
+
+/** Short, readable device label from the user agent, e.g. "Chrome 131 · macOS". */
+export function deviceLabel(ua: string) {
+  const os = /iPhone|iPad/.test(ua) ? 'iOS' : /Android/.test(ua) ? 'Android' : /Mac OS X/.test(ua) ? 'macOS' : /Windows NT/.test(ua) ? 'Windows' : /Linux/.test(ua) ? 'Linux' : 'Unknown OS'
+  const m = ua.match(/(Edg|OPR|Chrome|Firefox|Version)\/(\d+)/)
+  const browser = !m ? 'Browser' : m[1] === 'Edg' ? `Edge ${m[2]}` : m[1] === 'OPR' ? `Opera ${m[2]}` : m[1] === 'Version' ? `Safari ${m[2]}` : `${m[1]} ${m[2]}`
+  return `${browser} · ${os}`
+}
+
+export function deviceId(req: NextRequest) {
+  return req.cookies.get(DEVICE_COOKIE)?.value ?? null
+}
+export function ensureDeviceCookie(req: NextRequest, res: NextResponse) {
+  let id = deviceId(req)
+  if (!id) {
+    id = `dev-web-${crypto.randomUUID().slice(0, 8)}`
+    res.cookies.set(DEVICE_COOKIE, id, { httpOnly: true, sameSite: 'lax', path: '/', maxAge: 400 * 86400 })
+  }
+  return id
+}
+
+export function contextFor(req: NextRequest, personaId: string, devId: string | null): RequestContext {
+  const ip = clientIp(req)
+  const appUser = req.headers.get('x-spd-app-user')
+  return { personaId, ip, geo: geoFor(ip), deviceLabel: deviceLabel(req.headers.get('user-agent') ?? ''), deviceId: devId ?? 'dev-web-unknown', appUserId: appUser || null }
+}
+
+export function errorResponse(e: unknown) {
+  const err = e as Error & { kind?: string }
+  const kind = err.kind ?? 'server'
+  const status = kind === 'validation' ? 422 : kind === 'permission' ? 403 : kind === 'auth' ? 401 : 500
+  if (status === 500) console.error('[securedpd]', err)
+  return NextResponse.json({ error: err.message ?? 'Server error', kind }, { status })
+}

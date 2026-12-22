@@ -13,7 +13,7 @@ import { useStore, ROLE_LABEL } from '@/securedpd/data/store'
 import { homeFor } from '@/securedpd/nav/nav'
 import { Avatar } from '@/securedpd/ui/kit'
 import { DialogHost, openCustom } from '@/securedpd/ui/dialogs'
-import { Splash } from '@/securedpd/ui/shell/console-shell'
+import { Splash, useBootstrap } from '@/securedpd/ui/shell/console-shell'
 import { DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Brand } from '@/securedpd/ui/shell/sidebar'
 import { cn } from '@/lib/utils'
@@ -26,6 +26,8 @@ export default function LoginPage() {
   const [selected, setSelected] = React.useState('p-cso')
   const [email, setEmail] = React.useState('')
   const [stage, setStage] = React.useState<'idle' | 'approve' | 'done'>('idle')
+  useBootstrap()
+  React.useEffect(() => { if (new URLSearchParams(location.search).get('ended')) toast.error('Your session was ended', { description: 'An administrator signed you out, or the session expired. Sign in again.' }) }, [])
 
   if (!hydrated || !personas.length) return <Splash />
   const p = personas.find((x) => x.id === selected)!
@@ -33,12 +35,19 @@ export default function LoginPage() {
   const go = (id: string) => {
     const persona = personas.find((x) => x.id === id)!
     setStage('approve')
-    setTimeout(() => {
-      signIn(id)
+    setTimeout(async () => {
+      try {
+        await signIn(id)
+      } catch (e) {
+        setStage('idle')
+        toast.error('Sign-in failed', { description: (e as Error).message })
+        return
+      }
       setStage('done')
-      toast.success(`Welcome, ${persona.name.split(' ')[0]}`, { description: `Signed in from ${persona.ip} · ${persona.device.label} · recorded in the audit trail` })
-      router.push(homeFor(persona.role))
-    }, 1400)
+      toast.success(`Welcome, ${persona.name.split(' ')[0]}`, { description: 'Your real IP address and device were recorded in the audit trail' })
+      const next = new URLSearchParams(location.search).get('next')
+      router.push(next && next.startsWith('/') ? next : homeFor(persona.role))
+    }, 900)
   }
 
   const emailSignIn = (e: React.FormEvent) => {

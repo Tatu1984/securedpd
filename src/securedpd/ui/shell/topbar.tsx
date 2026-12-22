@@ -11,7 +11,8 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator } from '@/components/ui/command'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { NAV, canSee } from '../../nav/nav'
-import { db, patch, useDB, usePersona, useStore } from '../../data/store'
+import { db, useDB, usePersona, useStore } from '../../data/store'
+import { markNotificationRead } from '../../services/misc'
 import { ago } from '../../lib/format'
 import type { Notification } from '../../data/types'
 import { toast } from 'sonner'
@@ -49,7 +50,7 @@ export function Topbar({ onWalkthrough }: { onWalkthrough: () => void }) {
     return () => window.removeEventListener('keydown', h)
   }, [])
 
-  const markRead = (n: Notification) => { if (!n.read) patch('notifications', n.id, { read: true }, { type: 'notification', silent: true }) }
+  const markRead = (n: Notification) => { if (!n.read) markNotificationRead([n.id]).then(undefined, () => {}) }
 
   return (
     <header className="flex items-center gap-3 px-1 py-1">
@@ -106,7 +107,7 @@ export function Topbar({ onWalkthrough }: { onWalkthrough: () => void }) {
         <PopoverContent align="end" className="w-[380px] rounded-2xl p-0">
           <div className="flex items-center justify-between border-b px-4 py-3">
             <div className="font-semibold">Notifications</div>
-            <Button variant="ghost" size="sm" disabled={!unread} onClick={() => { notifs.filter((n) => !n.read).forEach((n) => markRead(n)); toast.success('All notifications marked as read') }}><CheckCheck className="size-4" />Mark all read</Button>
+            <Button variant="ghost" size="sm" disabled={!unread} onClick={async () => { await markNotificationRead(notifs.filter((n) => !n.read).map((n) => n.id)); toast.success('All notifications marked as read') }}><CheckCheck className="size-4" />Mark all read</Button>
           </div>
           <div className="max-h-[420px] overflow-y-auto scrollbar-thin">
             {notifs.length === 0 && <div className="p-8 text-center text-sm text-muted-foreground">You&apos;re all caught up</div>}

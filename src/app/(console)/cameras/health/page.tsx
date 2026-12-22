@@ -22,7 +22,7 @@ export default function CameraHealth() {
   })
   return (
     <div>
-      <PageHeader title="Camera health" description="Offline, frozen, obstructed and degraded cameras create coverage gaps. Fix these first." actions={<Button variant="outline" disabled={!issues.some((c) => c.status === 'offline' || c.status === 'obstructed')} onClick={() => run(() => issues.filter((c) => c.status === 'offline' || c.status === 'obstructed').forEach((c) => rebootCamera(c.id)), { success: 'Reboot sent to failed cameras' })}><RotateCw className="size-4" />Reboot failed cameras</Button>}>
+      <PageHeader title="Camera health" description="Offline, frozen, obstructed and degraded cameras create coverage gaps. Fix these first." actions={<Button variant="outline" disabled={!issues.some((c) => c.status === 'offline' || c.status === 'obstructed')} onClick={() => run(() => Promise.all(issues.filter((c) => c.status === 'offline' || c.status === 'obstructed').map((c) => rebootCamera(c.id))), { success: 'Reboot sent to failed cameras' })}><RotateCw className="size-4" />Reboot failed cameras</Button>}>
         <ModuleNav base="/cameras" counts={{ '/cameras/health': issues.length }} />
       </PageHeader>
       <div className="mb-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">

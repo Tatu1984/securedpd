@@ -6,7 +6,7 @@ import { Play, CheckCircle2, Sparkles } from 'lucide-react'
 import { toast } from 'sonner'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Button } from '@/components/ui/button'
-import { SCENARIOS } from '../../sim/engine'
+import { SCENARIOS, runScenario } from '../../sim/engine'
 import { Pill } from '../kit'
 
 export function WalkthroughSheet({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
@@ -37,9 +37,9 @@ export function WalkthroughSheet({ open, onOpenChange }: { open: boolean; onOpen
                       </div>
                       <Button
                         size="sm"
-                        onClick={() => {
+                        onClick={async () => {
                           try {
-                            const r = s.run()
+                            const r = await runScenario(s.id)
                             setDone((d) => new Set(d).add(s.id))
                             toast.success(s.title, { description: r.message })
                             onOpenChange(false)

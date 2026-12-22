@@ -7,7 +7,7 @@ import { DataTable } from '@/securedpd/ui/data-table'
 import { Kpi, ModuleNav, PageHeader, PersonCell, Pill, StatusBadge } from '@/securedpd/ui/kit'
 import { askReason, openForm, run } from '@/securedpd/ui/dialogs'
 import { createWorkstation, lockWorkstation, setWorkstationPolicy, deleteWorkstation } from '@/securedpd/services/ops'
-import { patch } from '@/securedpd/data/store'
+import { updateWorkstation } from '@/securedpd/services/misc'
 import { ago } from '@/securedpd/lib/format'
 import type { Workstation } from '@/securedpd/data/types'
 
@@ -24,7 +24,7 @@ function wsForm(existing?: Workstation) {
       { name: 'policy', label: 'Sign-in policy', type: 'select', required: true, options: [{ value: 'mobile_required', label: 'Phone approval required (recommended)' }, { value: 'password_allowed', label: 'Password allowed (exception)' }] },
     ],
     initial: existing ?? { os: 'Windows 11 23H2', policy: 'mobile_required' },
-    onSubmit: (v) => existing ? run(() => patch('workstations', existing.id, v, { type: 'workstation' }), { success: 'Workstation updated' }) : run(() => createWorkstation({ name: v.name, hostname: v.hostname, os: v.os, departmentId: v.departmentId, location: v.location, policy: v.policy, agentVersion: '1.8.2' }), { success: 'Workstation registered', description: 'Install the SecuredPD agent to enforce phone sign-in' }),
+    onSubmit: (v) => existing ? run(() => updateWorkstation(existing.id, v), { success: 'Workstation updated' }) : run(() => createWorkstation({ name: v.name, hostname: v.hostname, os: v.os, departmentId: v.departmentId, location: v.location, policy: v.policy, agentVersion: '1.8.2' }), { success: 'Workstation registered', description: 'Install the SecuredPD agent to enforce phone sign-in' }),
   })
 }
 

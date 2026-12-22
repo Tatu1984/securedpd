@@ -1,3 +1,4 @@
+import { action } from '../data/action'
 import { db, getActor, insert, notify, nowIso, patch, recordAudit, restoreRecord, softDelete, uid, ValidationError } from '../data/store'
 import type { Occupant, ParkingArea, Vehicle, VehicleSession } from '../data/types'
 import { raiseIncident } from './incidents'
@@ -45,7 +46,7 @@ export function allocateBay(areaId: string, plate: string): string | null {
   return bay.code
 }
 
-export function recordGateRead(input: { plate: string; plateConfidence: number; gateId: string; occupants: Occupant[]; direction?: 'in' | 'out' }) {
+export const recordGateRead = action('vehicles.recordGateRead', function recordGateRead(input: { plate: string; plateConfidence: number; gateId: string; occupants: Occupant[]; direction?: 'in' | 'out' }) {
   const d = db()
   const plate = normPlate(input.plate)
   const v = d.vehicles.find((x) => !x.deletedAt && x.plate.replace(/\s/g, '') === plate.replace(/\s/g, ''))
@@ -58,9 +59,9 @@ export function recordGateRead(input: { plate: string; plateConfidence: number; 
     notify({ title: `Vehicle held at gate · ${plate}`, body: reasons.join(' · '), kind: 'access', href: `/vehicles/sessions/${s.id}`, forRoles: ['security_officer', 'security_supervisor', 'cso'] })
   }
   return s
-}
+})
 
-export function manualDecision(id: string, approve: boolean, note: string, links: Record<number, string> = {}) {
+export const manualDecision = action('vehicles.manualDecision', function manualDecision(id: string, approve: boolean, note: string, links: Record<number, string> = {}) {
   if (!note.trim()) throw new ValidationError('Record how the occupants were verified (or why entry was refused)')
   const s = db().vehicleSessions.find((x) => x.id === id)!
   const v = db().vehicles.find((x) => x.id === s.vehicleId)
@@ -69,19 +70,19 @@ export function manualDecision(id: string, approve: boolean, note: string, links
   const out = patch('vehicleSessions', id, { status: approve ? 'manual_approved' : 'denied', decidedBy: getActor().name, decisionNote: note, occupants, bayId: bay }, { type: 'vehicle_session', label: `${s.plate} at gate`, action: approve ? 'VEHICLE_MANUAL_APPROVE' : 'VEHICLE_MANUAL_DENY', reason: note })
   if (!approve) raiseIncident({ title: `Vehicle refused entry · ${s.plate}`, description: `${s.reasons.join('; ')}. Officer note: ${note}`, type: 'vehicle_exception', severity: 'medium', zoneId: 'zn-g-2', cameraId: 'cam-02', personIds: s.occupants.map((o) => o.personId).filter(Boolean) as string[], source: 'Gate 2 officer' })
   return out
-}
+})
 
-export function markExit(id: string) {
+export const markExit = action('vehicles.markExit', function markExit(id: string) {
   const s = db().vehicleSessions.find((x) => x.id === id)!
   if (s.bayId) {
     const area = db().parkingAreas.find((a) => a.bays.some((b) => b.code === s.bayId))
     if (area) patch('parkingAreas', area.id, { bays: area.bays.map((b) => (b.code === s.bayId ? { ...b, status: 'free', plate: null } : b)) }, { type: 'parking_area', silent: true })
   }
   return patch('vehicleSessions', id, { status: 'exited', exitAt: nowIso() }, { type: 'vehicle_session', label: `${s.plate}`, action: 'VEHICLE_EXIT' })
-}
+})
 
 // ---------- register ----------
-export function createVehicle(v: { plate: string; make: string; model: string; color: string; kind: Vehicle['kind']; ownerIds: string[]; validTill: string; parkingAreaId: string; schedule: Vehicle['schedule'] }) {
+export const createVehicle = action('vehicles.createVehicle', function createVehicle(v: { plate: string; make: string; model: string; color: string; kind: Vehicle['kind']; ownerIds: string[]; validTill: string; parkingAreaId: string; schedule: Vehicle['schedule'] }) {
   const plate = normPlate(v.plate)
   if (!PLATE_RE.test(plate)) throw new ValidationError('Enter a valid Indian plate, e.g. WB 02 AB 1234 or 22 BH 1234 AA')
   if (db().vehicles.some((x) => !x.deletedAt && x.plate === plate)) throw new ValidationError(`${plate} is already registered`)
@@ -89,19 +90,19 @@ export function createVehicle(v: { plate: string; make: string; model: string; c
   const now = nowIso()
   const rec: Vehicle = { ...v, plate, id: uid('veh'), createdAt: now, updatedAt: now, status: 'authorised' }
   return insert('vehicles', rec, { type: 'vehicle', label: plate })
-}
-export function updateVehicle(id: string, v: Partial<Vehicle>) {
+})
+export const updateVehicle = action('vehicles.updateVehicle', function updateVehicle(id: string, v: Partial<Vehicle>) {
   if (v.plate) {
     v.plate = normPlate(v.plate)
     if (!PLATE_RE.test(v.plate)) throw new ValidationError('Enter a valid Indian plate')
   }
   return patch('vehicles', id, v, { type: 'vehicle' })
-}
-export function setVehicleStatus(id: string, status: Vehicle['status'], reason: string) {
+})
+export const setVehicleStatus = action('vehicles.setVehicleStatus', function setVehicleStatus(id: string, status: Vehicle['status'], reason: string) {
   if (status !== 'authorised' && !reason.trim()) throw new ValidationError('A reason is required')
   return patch('vehicles', id, { status, statusReason: reason || undefined }, { type: 'vehicle', action: status === 'authorised' ? 'VEHICLE_REAUTHORISE' : status === 'blocked' ? 'VEHICLE_BLOCK' : 'VEHICLE_SUSPEND', reason })
-}
-export function deleteVehicle(id: string, reason: string) {
+})
+export const deleteVehicle = action('vehicles.deleteVehicle', function deleteVehicle(id: string, reason: string) {
   const out = softDelete('vehicles', id, reason, 'vehicle')
   // bulk-delete detection
   const me = getActor()
@@ -114,28 +115,28 @@ export function deleteVehicle(id: string, reason: string) {
     notify({ title: 'Bulk deletion detected', body: `${me.name} deleted ${recent} records in 10 minutes`, kind: 'security', href: '/audit/risk', forRoles: ['cso', 'auditor'] })
   }
   return out
-}
-export function restoreVehicle(id: string) {
+})
+export const restoreVehicle = action('vehicles.restoreVehicle', function restoreVehicle(id: string) {
   return restoreRecord('vehicles', id, 'vehicle', 'Undo delete')
-}
+})
 
 // ---------- parking ----------
-export function setBayStatus(areaId: string, bayId: string, status: ParkingArea['bays'][number]['status'], reservedFor?: string) {
+export const setBayStatus = action('vehicles.setBayStatus', function setBayStatus(areaId: string, bayId: string, status: ParkingArea['bays'][number]['status'], reservedFor?: string) {
   const area = db().parkingAreas.find((a) => a.id === areaId)!
   const bay = area.bays.find((b) => b.id === bayId)!
   if (status === 'free' && bay.status === 'occupied') recordAudit({ action: 'BAY_CLEARED', entity: { type: 'bay', id: bayId, label: `${area.name} ${bay.code}` }, changes: [{ field: 'plate', before: bay.plate, after: null }] })
   return patch('parkingAreas', areaId, { bays: area.bays.map((b) => (b.id === bayId ? { ...b, status, plate: status === 'occupied' ? b.plate : null, reservedFor: status === 'reserved' ? reservedFor ?? 'Reserved' : null } : b)) }, { type: 'parking_area', label: `${area.name} ${bay.code}`, action: 'BAY_UPDATE' })
-}
-export function addBays(areaId: string, count: number) {
+})
+export const addBays = action('vehicles.addBays', function addBays(areaId: string, count: number) {
   const area = db().parkingAreas.find((a) => a.id === areaId)!
   const prefix = area.bays[0]?.code.split('-')[0] ?? 'X'
   const start = area.bays.length
   const bays = [...area.bays, ...Array.from({ length: count }, (_, k) => ({ id: `${prefix}-${String(start + k + 1).padStart(2, '0')}`, code: `${prefix}-${String(start + k + 1).padStart(2, '0')}`, status: 'free' as const, plate: null, reservedFor: null }))]
   return patch('parkingAreas', areaId, { bays }, { type: 'parking_area', label: area.name, action: 'BAYS_ADDED' })
-}
-export function createParkingArea(name: string, level: string, kind: ParkingArea['kind'], bays: number) {
+})
+export const createParkingArea = action('vehicles.createParkingArea', function createParkingArea(name: string, level: string, kind: ParkingArea['kind'], bays: number) {
   const now = nowIso()
   const prefix = name.replace(/[^A-Z]/gi, '').slice(0, 1).toUpperCase() || 'Z'
   const a: ParkingArea = { id: uid('pa'), createdAt: now, updatedAt: now, name, level, kind, bays: Array.from({ length: bays }, (_, k) => ({ id: `${prefix}-${String(k + 1).padStart(2, '0')}`, code: `${prefix}-${String(k + 1).padStart(2, '0')}`, status: 'free', plate: null, reservedFor: null })) }
   return insert('parkingAreas', a, { type: 'parking_area', label: name })
-}
+})

@@ -70,8 +70,8 @@ export function cameraActions(cam: Camera, router: ReturnType<typeof useRouter>,
           { name: 'description', label: 'What happened?', type: 'textarea' },
         ], initial: { severity: 'medium', type: 'unknown_person' }, submitText: 'Raise incident',
         onSubmit: async (v) => {
-          const inc = raiseIncident({ title: String(v.title), description: String(v.description ?? ''), type: v.type as never, severity: v.severity as never, zoneId: cam.zoneId, cameraId: cam.id, personIds: [], source: `Raised from ${cam.name}` })
-          newClip(cam.id, `${cam.name} — ${v.title}`, 2, inc.id)
+          const inc = await raiseIncident({ title: String(v.title), description: String(v.description ?? ''), type: v.type as never, severity: v.severity as never, zoneId: cam.zoneId, cameraId: cam.id, personIds: [], source: `Raised from ${cam.name}` })
+          await newClip(cam.id, `${cam.name} — ${v.title}`, 2, inc.id)
           await run(() => inc, { success: `Incident #${inc.number} raised`, description: 'Clip attached as evidence' })
           router.push(`/incidents/${inc.id}`)
         },

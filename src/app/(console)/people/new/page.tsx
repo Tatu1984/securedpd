@@ -64,12 +64,12 @@ export default function NewPersonPage() {
       try {
         let id = createdId
         if (!id) {
-          const emp = createEmployee({ name: String(v.name), empId: String(v.empId), email: String(v.email), phone: String(v.phone), departmentId: String(v.departmentId), designation: String(v.designation), managerId: (v.managerId as string) || null, role: v.role as never, clearance: v.clearance as never })
+          const emp = await createEmployee({ name: String(v.name), empId: String(v.empId), email: String(v.email), phone: String(v.phone), departmentId: String(v.departmentId), designation: String(v.designation), managerId: (v.managerId as string) || null, role: v.role as never, clearance: v.clearance as never })
           id = emp.id
           setCreatedId(id)
         }
-        enrolBiometrics(id, shots.filter((s) => s.ok), true)
-        setCode(issueBindingCode(id))
+        await enrolBiometrics(id, shots.filter((s) => s.ok), true)
+        setCode(await issueBindingCode(id))
         toast.success(existing ? 'Biometrics re-enrolled' : `${name} created and enrolled`, { description: `${passed} face references stored · consent recorded` })
       } catch (e) {
         toast.error('Enrolment failed', { description: (e as Error).message })
@@ -141,7 +141,7 @@ export default function NewPersonPage() {
               <div className="mono mt-4 text-4xl font-semibold tracking-[0.3em]">{code?.code ?? '······'}</div>
               <div className="mt-1 text-xs text-muted-foreground">Expires in 15 minutes · single use</div>
               <div className="mt-4 flex justify-center gap-2">
-                <Button variant="outline" size="sm" onClick={() => { if (createdId) { setCode(issueBindingCode(createdId)); toast.success('New code issued', { description: 'The previous code no longer works' }) } }}><RefreshCw className="size-4" />New code</Button>
+                <Button variant="outline" size="sm" onClick={async () => { if (createdId) { setCode(await issueBindingCode(createdId)); toast.success('New code issued', { description: 'The previous code no longer works' }) } }}><RefreshCw className="size-4" />New code</Button>
                 <Button variant="outline" size="sm" onClick={() => toast.success('Code sent by SMS', { description: existing?.phone ?? String(v.phone) })}>Send by SMS</Button>
               </div>
             </div>

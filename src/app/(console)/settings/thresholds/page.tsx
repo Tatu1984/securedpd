@@ -29,7 +29,7 @@ export default function Thresholds() {
   )
   const save = async () => {
     if (t.faceMatch < 0.75) { const r = await confirmDialog({ title: 'Lower the face match threshold below 75%?', description: 'More false matches will be accepted automatically. The change applies to the next gate decision.', confirmText: 'Save anyway', destructive: true }); if (!r.ok) return }
-    run(() => { updateSettings('thresholds', t, 'AI thresholds'); updateSettings('security', s, 'Security policy') }, { success: 'Settings saved', description: 'Applied to the next gate and sign-in decision' })
+    run(async () => { await updateSettings('thresholds', t, 'AI thresholds'); await updateSettings('security', s, 'Security policy') }, { success: 'Settings saved', description: 'Applied to the next gate and sign-in decision' })
   }
   return (
     <div className="space-y-4">

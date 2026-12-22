@@ -15,6 +15,13 @@ import { DialogHost } from '../dialogs'
 import { startSimulation } from '../../sim/engine'
 import { useTheme } from 'next-themes'
 
+/** Loads the signed-in session and state from the server once per page load. */
+export function useBootstrap() {
+  React.useEffect(() => {
+    if (!useStore.getState().hydrated) useStore.getState().bootstrap()
+  }, [])
+}
+
 export function Splash() {
   return (
     <div className="grid min-h-screen place-items-center">
@@ -32,8 +39,9 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
   const hasDb = useStore((s) => !!s.db)
   const router = useRouter()
   const [walk, setWalk] = React.useState(false)
+  useBootstrap()
 
-  React.useEffect(() => { if (hydrated && !signedIn) router.replace('/login') }, [hydrated, signedIn, router])
+  React.useEffect(() => { if (hydrated && !signedIn) router.replace(`/login?next=${encodeURIComponent(location.pathname)}`) }, [hydrated, signedIn, router])
   React.useEffect(() => { if (hydrated) startSimulation() }, [hydrated])
 
   if (!hydrated || !hasDb || !signedIn) return <Splash />

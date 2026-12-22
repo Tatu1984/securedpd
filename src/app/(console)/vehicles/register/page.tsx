@@ -43,8 +43,8 @@ export default function VehicleRegister() {
         onRowClick={(v) => router.push(`/vehicles/register/${v.id}`)}
         rowActions={(v) => vehicleActions(v, router)}
         bulk={[
-          { label: 'Suspend', icon: PauseCircle, run: async (rows) => { const r = await askReason({ title: `Suspend ${rows.length} vehicles?`, confirmText: 'Suspend', destructive: true }); if (r) run(() => rows.forEach((v) => setVehicleStatus(v.id, 'suspended', r)), { success: `${rows.length} vehicles suspended` }) } },
-          { label: 'Delete', icon: Trash2, destructive: true, run: async (rows) => { const r = await askReason({ title: `Delete ${rows.length} vehicles?`, description: 'Deleting 20 or more records within 10 minutes alerts the CSO.', confirmText: `Delete ${rows.length}`, destructive: true }); if (r) run(() => rows.forEach((v) => deleteVehicle(v.id, r)), { success: `${rows.length} vehicles deleted` }) } },
+          { label: 'Suspend', icon: PauseCircle, run: async (rows) => { const r = await askReason({ title: `Suspend ${rows.length} vehicles?`, confirmText: 'Suspend', destructive: true }); if (r) run(() => Promise.all(rows.map((v) => setVehicleStatus(v.id, 'suspended', r))), { success: `${rows.length} vehicles suspended` }) } },
+          { label: 'Delete', icon: Trash2, destructive: true, run: async (rows) => { const r = await askReason({ title: `Delete ${rows.length} vehicles?`, description: 'Deleting 20 or more records within 10 minutes alerts the CSO.', confirmText: `Delete ${rows.length}`, destructive: true }); if (r) run(() => Promise.all(rows.map((v) => deleteVehicle(v.id, r))), { success: `${rows.length} vehicles deleted` }) } },
         ]}
       />
     </div>

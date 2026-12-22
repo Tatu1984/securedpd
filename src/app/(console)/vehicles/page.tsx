@@ -24,8 +24,8 @@ export default function GateSessions() {
   const held = sessions.filter((s) => s.status === 'manual_review')
   const today = sessions.filter((s) => Date.now() - new Date(s.at).getTime() < 24 * 3600_000)
 
-  const sim = (k: 'ok' | 'unknown' | 'low' | 'unregistered') => {
-    const s = simulateVehicle(k)
+  const sim = async (k: 'ok' | 'unknown' | 'low' | 'unregistered') => {
+    const s = await simulateVehicle(k)
     toast(s.status === 'allowed' ? `${s.plate} allowed` : `${s.plate} held for review`, { description: s.reasons.join(' · ') || 'All occupants verified', action: { label: 'Open', onClick: () => router.push(`/vehicles/sessions/${s.id}`) } })
   }
 

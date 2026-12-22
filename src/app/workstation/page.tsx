@@ -8,7 +8,8 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useStore } from '@/securedpd/data/store'
-import { Splash } from '@/securedpd/ui/shell/console-shell'
+import { Splash, useBootstrap } from '@/securedpd/ui/shell/console-shell'
+import { setAppUser } from '@/securedpd/data/action'
 import { QR } from '@/securedpd/ui/visitor-actions'
 import { Avatar } from '@/securedpd/ui/kit'
 import { createChallenge, approveChallenge, denyChallenge, passwordSignIn, lockWorkstation } from '@/securedpd/services/ops'
@@ -29,17 +30,22 @@ function Sim() {
   const [clock, setClock] = React.useState(new Date())
   const [approving, setApproving] = React.useState(false)
   React.useEffect(() => { const t = setInterval(() => setClock(new Date()), 1000); return () => clearInterval(t) }, [])
+  const signedIn = useStore((s) => s.signedIn)
+  useBootstrap()
+  React.useEffect(() => { if (hydrated && !signedIn) location.href = '/login?next=/workstation' }, [hydrated, signedIn])
+  React.useEffect(() => { setAppUser(who) }, [who])
+  React.useEffect(() => { const t = setInterval(() => { const s = useStore.getState(); if (s.signedIn && !document.hidden) s.refresh().catch(() => {}) }, 2000); return () => clearInterval(t) }, [])
   if (!hydrated || !db) return <Splash />
   const ws = db.workstations.find((w) => w.id === wsId) ?? db.workstations[0]
   const ch = db.challenges.find((c) => c.id === chId)
   const user = db.employees.find((e) => e.id === ws.currentUserId)
   const approver = db.employees.find((e) => e.id === who)
 
-  const startPhone = () => { const c = createChallenge(ws.id); setChId(c.id); setMode('phone') }
+  const startPhone = async () => { try { const c = await createChallenge(ws.id); setChId(c.id); setMode('phone') } catch (e) { toast.error('Could not start sign-in', { description: (e as Error).message }) } }
   const approve = () => {
     setApproving(true)
-    setTimeout(() => {
-      try { approveChallenge(chId!, who); toast.success(`Signed in as ${approver?.name}`, { description: `${ws.name} · approved on phone · recorded with IP and device` }); setMode('lock') } catch (e) { toast.error('Approval failed', { description: (e as Error).message }) }
+    setTimeout(async () => {
+      try { await approveChallenge(chId!, who); toast.success(`Signed in as ${approver?.name}`, { description: `${ws.name} · approved on phone · recorded with IP and device` }); setMode('lock') } catch (e) { toast.error('Approval failed', { description: (e as Error).message }) }
       setApproving(false)
     }, 1200)
   }
@@ -65,7 +71,7 @@ function Sim() {
               <Avatar name={user.name} size={84} />
               <div className="text-xl font-semibold">{user.name}</div>
               <div className="flex items-center gap-1.5 text-sm text-emerald-300"><ShieldCheck className="size-4" />Signed in with phone approval</div>
-              <Button variant="outline" className="mt-2 border-white/20 bg-white/5" onClick={() => { lockWorkstation(ws.id, 'Locked by user'); toast('Workstation locked', { description: 'Session ended and recorded' }) }}><Lock className="size-4" />Lock</Button>
+              <Button variant="outline" className="mt-2 border-white/20 bg-white/5" onClick={async () => { await lockWorkstation(ws.id, 'Locked by user'); toast('Workstation locked', { description: 'Session ended and recorded' }) }}><Lock className="size-4" />Lock</Button>
             </div>
           ) : mode === 'lock' ? (
             <div className="mt-12 flex flex-col items-center gap-4">
@@ -77,7 +83,7 @@ function Sim() {
               </div>
             </div>
           ) : mode === 'password' ? (
-            <form className="mt-12 flex w-80 flex-col gap-3" onSubmit={(e) => { e.preventDefault(); try { passwordSignIn(ws.id); toast.success('Signed in with password (exception workstation)') } catch (err) { toast.error(err instanceof PermissionError || err instanceof ValidationError ? 'Password sign-in blocked' : 'Error', { description: (err as Error).message }) } }}>
+            <form className="mt-12 flex w-80 flex-col gap-3" onSubmit={async (e) => { e.preventDefault(); try { await passwordSignIn(ws.id); toast.success('Signed in with password (exception workstation)') } catch (err) { toast.error(err instanceof PermissionError || err instanceof ValidationError ? 'Password sign-in blocked' : 'Error', { description: (err as Error).message }) } }}>
               <Input placeholder="Username" defaultValue="vikram.sen" className="border-white/20 bg-white/10" />
               <Input type="password" placeholder="Password" defaultValue="••••••••" className="border-white/20 bg-white/10" />
               <Button type="submit">Sign in</Button>
@@ -87,7 +93,7 @@ function Sim() {
             <div className="mt-10 flex flex-col items-center gap-3">
               <QR value={`securedpd://approve/${chId}`} size={170} />
               <div className="flex items-center gap-2 text-sm text-white/80">{ch?.status === 'pending' ? <><Loader2 className="size-4 animate-spin" />Waiting for approval on your phone…</> : ch?.status === 'denied' ? <><X className="size-4 text-rose-300" />Denied on the phone</> : null}</div>
-              <button className="text-sm text-white/60 hover:text-white" onClick={() => { if (chId && ch?.status === 'pending') denyChallenge(chId); setMode('lock') }}>Cancel</button>
+              <button className="text-sm text-white/60 hover:text-white" onClick={async () => { if (chId && ch?.status === 'pending') await denyChallenge(chId); setMode('lock') }}>Cancel</button>
             </div>
           )}
         </div>
@@ -107,7 +113,7 @@ function Sim() {
                 <div className="mt-2 text-sm font-semibold">Sign in to {ws.name}?</div>
                 <div className="mt-1 text-[11px] text-white/60">{ws.hostname}<br />{ws.location}</div>
                 <div className="mt-4 grid grid-cols-2 gap-2">
-                  <Button size="sm" variant="outline" className="border-white/20 bg-transparent" onClick={() => { denyChallenge(chId!); toast('Sign-in denied on phone') }}>Deny</Button>
+                  <Button size="sm" variant="outline" className="border-white/20 bg-transparent" onClick={async () => { await denyChallenge(chId!); toast('Sign-in denied on phone') }}>Deny</Button>
                   <Button size="sm" onClick={approve} disabled={approving}>{approving ? <Loader2 className="size-4 animate-spin" /> : <Fingerprint className="size-4" />}Approve</Button>
                 </div>
                 <div className="mt-2 text-[10px] text-white/50">Face ID / fingerprint required</div>

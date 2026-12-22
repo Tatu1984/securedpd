@@ -44,7 +44,7 @@ export default function MusterBoard() {
   const floors = [...new Set(people.map((x) => `${x.zone?.building} · ${x.zone?.floor}`))].sort()
   const mm = (ms: number) => `${String(Math.floor(ms / 60000)).padStart(2, '0')}:${String(Math.floor((ms % 60000) / 1000)).padStart(2, '0')}`
 
-  const markSelected = () => openForm({ title: `Mark ${sel.size} safe`, fields: [{ name: 'pt', label: 'Muster point', type: 'select', required: true, options: e.musterPoints.map((m) => ({ value: m, label: m })) }], initial: { pt: e.musterPoints[0] }, onSubmit: (v) => run(() => { markSafe(e.id, [...sel], String(v.pt)); setSel(new Set()) }, { success: `${sel.size} marked safe` }) })
+  const markSelected = () => openForm({ title: `Mark ${sel.size} safe`, fields: [{ name: 'pt', label: 'Muster point', type: 'select', required: true, options: e.musterPoints.map((m) => ({ value: m, label: m })) }], initial: { pt: e.musterPoints[0] }, onSubmit: (v) => run(async () => { await markSafe(e.id, [...sel], String(v.pt)); setSel(new Set()) }, { success: `${sel.size} marked safe` }) })
   const report = () => downloadFile(`evacuation-${e.id}.csv`, toCsv(people.map((x) => ({ name: x.name, type: x.visitor ? 'visitor' : 'employee', lastZone: x.zone?.name, lastSeen: x.p.at, confidence: x.p.confidence, safe: !!e.safe[x.key], musterPoint: e.safe[x.key]?.point ?? '', markedAt: e.safe[x.key]?.at ?? '', markedBy: e.safe[x.key]?.by ?? '' }))))
 
   return (

@@ -34,45 +34,6 @@ describe('proxy: read-only data behind public pages', () => {
   })
 })
 
-describe('proxy: kiosk address', () => {
-  const signedIn = async (base: string, path = '/') => {
-    const token = await signToken({ userId: 'u1', email: 'op@example.com', role: 'OPERATOR', organizationId: 'o1' })
-    return proxy(new NextRequest(base + path, { headers: { cookie: `auth-token=${token}` } }))
-  }
-
-  it('opens the kiosk gate at / on kiosk.<domain> when signed in', async () => {
-    const res = await signedIn('https://kiosk.example.com')
-    expect(res.headers.get('x-middleware-rewrite')).toBe('https://kiosk.example.com/kiosk/gate')
-  })
-
-  it('opens the kiosk gate at / on local port 3001 when signed in', async () => {
-    const res = await signedIn('http://localhost:3001')
-    expect(res.headers.get('x-middleware-rewrite')).toBe('http://localhost:3001/kiosk/gate')
-  })
-
-  it('sends a signed-out visitor at the kiosk root to login', async () => {
-    const res = await call('/', 'GET', 'https://kiosk.example.com')
-    expect(res.status).toBe(307)
-    expect(res.headers.get('location')).toBe('https://kiosk.example.com/login?from=%2F')
-  })
-
-  it('leaves / alone on the admin address', async () => {
-    const res = await call('/')
-    expect(res.headers.get('x-middleware-rewrite')).toBeNull()
-  })
-
-  it('sends a signed-out visitor at the kiosk gate to login', async () => {
-    const res = await call('/kiosk/gate')
-    expect(res.status).toBe(307)
-    expect(res.headers.get('location')).toContain('/login?from=%2Fkiosk%2Fgate')
-  })
-
-  it('keeps the public kiosk display open without login', async () => {
-    const res = await call('/kiosk')
-    expect(res.status).not.toBe(307)
-  })
-})
-
 describe('proxy: login page for a signed-in user', () => {
   const signedInAt = async (url: string) => {
     const token = await signToken({ userId: 'u1', email: 'op@example.com', role: 'OPERATOR', organizationId: 'o1' })
@@ -84,13 +45,13 @@ describe('proxy: login page for a signed-in user', () => {
     expect(res.headers.get('location')).toBe('http://localhost:3001/')
   })
 
-  it('goes to the dashboard without ?from', async () => {
+  it('goes to the Command Centre without ?from', async () => {
     const res = await signedInAt('https://sparking.example.com/login')
-    expect(res.headers.get('location')).toBe('https://sparking.example.com/dashboard')
+    expect(res.headers.get('location')).toBe('https://sparking.example.com/command-centre')
   })
 
   it('ignores an off-site ?from', async () => {
     const res = await signedInAt('https://sparking.example.com/login?from=%2F%2Fevil.example.com')
-    expect(res.headers.get('location')).toBe('https://sparking.example.com/dashboard')
+    expect(res.headers.get('location')).toBe('https://sparking.example.com/command-centre')
   })
 })

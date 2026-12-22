@@ -1,4 +1,5 @@
-import { db, getActor, insert, notify, nowIso, patch, recordAudit, restoreRecord, softDelete, uid, useStore, PermissionError, ValidationError } from '../data/store'
+import { action } from '../data/action'
+import { db, getActor, insert, notify, nowIso, patch, recordAudit, restoreRecord, softDelete, uid, PermissionError, ValidationError } from '../data/store'
 import { hashRecord } from '../data/hash'
 import type { AuditRecord, BreakGlass, CollectionName, IpRule, RestoreRequest } from '../data/types'
 
@@ -20,7 +21,7 @@ export function deletedRecords() {
   }).filter((x) => x.stillDeleted).reverse()
 }
 
-export function requestRestore(auditId: string, note: string) {
+export const requestRestore = action('audit.requestRestore', function requestRestore(auditId: string, note: string) {
   if (!note.trim()) throw new ValidationError('Explain why this record should be restored')
   const d = db()
   const a = d.audit.find((x) => x.id === auditId)!
@@ -31,9 +32,9 @@ export function requestRestore(auditId: string, note: string) {
   insert('restoreRequests', rq, { type: 'restore_request', label: `Restore ${a.entity.label}`, action: 'RESTORE_REQUESTED', reason: note })
   notify({ title: 'Restore request needs approval', body: `${me.name} asked to restore ${a.entity.type} “${a.entity.label}”`, kind: 'security', href: '/audit/deleted', forRoles: ['institution_admin', 'super_admin'] })
   return rq
-}
+})
 
-export function decideRestore(id: string, approve: boolean, note: string) {
+export const decideRestore = action('audit.decideRestore', function decideRestore(id: string, approve: boolean, note: string) {
   const d = db()
   const rq = d.restoreRequests.find((r) => r.id === id)!
   const me = getActor()
@@ -42,9 +43,9 @@ export function decideRestore(id: string, approve: boolean, note: string) {
   patch('restoreRequests', id, { status: approve ? 'approved' : 'rejected', decidedBy: { id: me.employeeId, name: me.name }, decidedAt: nowIso() }, { type: 'restore_request', label: `Restore ${rq.entityLabel}`, action: approve ? 'RESTORE_APPROVED' : 'RESTORE_REJECTED', reason: note })
   if (approve) restoreRecord(rq.collection, rq.entityId, rq.entityType, `Approved restore requested by ${rq.requestedBy.name}`)
   return rq
-}
+})
 
-export function verifyIntegrity(): { ok: boolean; checked: number; brokenAt: AuditRecord | null; verifiedAt: string } {
+export const verifyIntegrity = action('audit.verifyIntegrity', function verifyIntegrity(): { ok: boolean; checked: number; brokenAt: AuditRecord | null; verifiedAt: string } {
   const list = db().audit
   let prev = 'GENESIS'
   for (const r of list) {
@@ -57,50 +58,29 @@ export function verifyIntegrity(): { ok: boolean; checked: number; brokenAt: Aud
   }
   recordAudit({ action: 'INTEGRITY_CHECK_PASSED', entity: { type: 'audit', id: 'chain', label: `${list.length} records verified` } })
   return { ok: true, checked: list.length, brokenAt: null, verifiedAt: nowIso() }
-}
-
-/** Demo-only: tamper with one record without fixing its hash, to show detection. */
-export function simulateTamper() {
-  const s = useStore.getState()
-  const list = [...s.db!.audit]
-  const idx = Math.max(1, Math.floor(list.length / 2))
-  list[idx] = { ...list[idx], reason: (list[idx].reason ?? '') + ' (edited directly in the database)' }
-  useStore.setState({ db: { ...s.db!, audit: list } })
-  return list[idx]
-}
-export function repairTamperForDemo() {
-  const s = useStore.getState()
-  let prev = 'GENESIS'
-  const list = s.db!.audit.map((r) => {
-    const rr = { ...r, reason: r.reason?.replace(' (edited directly in the database)', '') ?? null, prevHash: prev }
-    rr.hash = hashRecord(rr)
-    prev = rr.hash
-    return rr
-  })
-  useStore.setState({ db: { ...s.db!, audit: list } })
-}
+})
 
 // ---------- network ----------
 function validCidr(c: string) {
   const m = c.trim().match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/)
   return !!m && m.slice(1, 5).every((n) => Number(n) <= 255) && Number(m[5]) <= 32
 }
-export function addIpRule(cidr: string, label: string) {
+export const addIpRule = action('audit.addIpRule', function addIpRule(cidr: string, label: string) {
   if (!validCidr(cidr)) throw new ValidationError('Enter an IPv4 range in CIDR form, e.g. 10.20.0.0/16')
   if (db().ipRules.some((r) => !r.deletedAt && r.cidr === cidr.trim())) throw new ValidationError('That range is already allowed')
   const now = nowIso()
   const r: IpRule = { id: uid('ip'), createdAt: now, updatedAt: now, cidr: cidr.trim(), label: label.trim(), addedBy: getActor().name }
   return insert('ipRules', r, { type: 'ip_rule', label: `${r.cidr} (${r.label})`, action: 'IP_ALLOWLIST_ADD' })
-}
-export function updateIpRule(id: string, cidr: string, label: string) {
+})
+export const updateIpRule = action('audit.updateIpRule', function updateIpRule(id: string, cidr: string, label: string) {
   if (!validCidr(cidr)) throw new ValidationError('Enter an IPv4 range in CIDR form, e.g. 10.20.0.0/16')
   return patch('ipRules', id, { cidr: cidr.trim(), label: label.trim() }, { type: 'ip_rule', action: 'IP_ALLOWLIST_UPDATE' })
-}
-export function removeIpRule(id: string, reason: string) {
+})
+export const removeIpRule = action('audit.removeIpRule', function removeIpRule(id: string, reason: string) {
   const active = db().ipRules.filter((r) => !r.deletedAt)
   if (active.length <= 1 && db().settings.security.adminIpAllowlistEnabled) throw new ValidationError('Keep at least one allowed range while the allowlist is on, or you will lock every administrator out')
   return softDelete('ipRules', id, reason, 'ip_rule')
-}
+})
 export function ipAllowed(ip: string) {
   const toInt = (s: string) => s.split('.').reduce((a, o) => (a << 8) + Number(o), 0) >>> 0
   return db().ipRules.filter((r) => !r.deletedAt).some((r) => {
@@ -110,7 +90,7 @@ export function ipAllowed(ip: string) {
   })
 }
 
-export function requestBreakGlass(reason: string, minutes: number) {
+export const requestBreakGlass = action('audit.requestBreakGlass', function requestBreakGlass(reason: string, minutes: number) {
   if (!reason.trim()) throw new ValidationError('Explain the emergency')
   const me = getActor()
   const now = nowIso()
@@ -118,21 +98,21 @@ export function requestBreakGlass(reason: string, minutes: number) {
   insert('breakGlass', b, { type: 'break_glass', label: `Break-glass for ${me.name}`, action: 'BREAK_GLASS_REQUESTED', reason })
   notify({ title: 'Break-glass access requested', body: `${me.name} from ${me.ip}: ${reason}`, kind: 'security', href: '/audit/network', forRoles: ['cso'] })
   return b
-}
-export function decideBreakGlass(id: string, approve: boolean) {
+})
+export const decideBreakGlass = action('audit.decideBreakGlass', function decideBreakGlass(id: string, approve: boolean) {
   const me = getActor()
   if (me.role !== 'cso') throw new PermissionError('Only the Chief Security Officer can approve break-glass access')
   const b = db().breakGlass.find((x) => x.id === id)!
   return patch('breakGlass', id, { status: approve ? 'approved' : 'rejected', decidedBy: me.name, expiresAt: approve ? new Date(Date.now() + b.minutes * 60_000).toISOString() : null }, { type: 'break_glass', label: 'Break-glass request', action: approve ? 'BREAK_GLASS_APPROVED' : 'BREAK_GLASS_REJECTED' })
-}
-export function revokeBreakGlass(id: string) {
+})
+export const revokeBreakGlass = action('audit.revokeBreakGlass', function revokeBreakGlass(id: string) {
   return patch('breakGlass', id, { status: 'expired', expiresAt: nowIso() }, { type: 'break_glass', label: 'Break-glass request', action: 'BREAK_GLASS_REVOKED' })
-}
+})
 
-export function setRiskStatus(id: string, status: 'acknowledged' | 'dismissed' | 'open', note?: string) {
+export const setRiskStatus = action('audit.setRiskStatus', function setRiskStatus(id: string, status: 'acknowledged' | 'dismissed' | 'open', note?: string) {
   return patch('risks', id, { status }, { type: 'risk_detection', label: 'Risk detection', action: `RISK_${status.toUpperCase()}`, reason: note ?? null })
-}
+})
 
-export function logSensitiveView(type: string, id: string, label: string) {
+export const logSensitiveView = action('audit.logSensitiveView', function logSensitiveView(type: string, id: string, label: string) {
   recordAudit({ action: 'VIEW_SENSITIVE', entity: { type, id, label }, sensitive: true })
-}
+})

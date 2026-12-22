@@ -97,8 +97,8 @@ export function grantAccessDialog(e: Employee) {
   })
 }
 
-export function showBindingCode(e: Employee) {
-  const { code, expiresAt } = issueBindingCode(e.id)
+export async function showBindingCode(e: Employee) {
+  const { code, expiresAt } = await issueBindingCode(e.id)
   return openCustom((close) => (
     <DialogContent className="sm:max-w-[420px]">
       <DialogHeader>

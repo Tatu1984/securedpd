@@ -38,7 +38,7 @@ export default function SsoPage() {
               <RowMenu actions={[
                 { label: 'Test connection', icon: PlugZap, onSelect: async () => { const r = await testIntegration(i.kind); if (r.ok) toast.success(r.message, { description: `${r.latencyMs} ms` }); else toast.error('Connection failed', { description: r.message }) } },
                 { label: 'Sync now', icon: RefreshCw, onSelect: () => run(() => syncIntegration(i.kind), { pending: `Syncing ${i.name}…`, success: 'Directory synced', description: (r) => String(r) }) },
-                { label: i.enabled ? 'Disable' : 'Enable', onSelect: () => run(() => updateSettings('integrations', integrations.map((x) => (x.kind === i.kind ? { ...x, enabled: !x.enabled, status: x.enabled ? 'disabled' : 'connected' } : x)), `${i.name} ${i.enabled ? 'disabled' : 'enabled'}`), { success: `${i.name} ${i.enabled ? 'disabled' : 'enabled'}` }) },
+                { label: i.enabled ? 'Disable' : 'Enable', onSelect: () => run(() => updateSettings('integrations', integrations.map((x) => (x.kind === i.kind ? { ...x, enabled: !x.enabled, status: (x.enabled ? 'disabled' : 'connected') as 'disabled' | 'connected' } : x)), `${i.name} ${i.enabled ? 'disabled' : 'enabled'}`), { success: `${i.name} ${i.enabled ? 'disabled' : 'enabled'}` }) },
               ]} />
             </div>
           ))}</div>

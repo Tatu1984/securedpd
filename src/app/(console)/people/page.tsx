@@ -78,8 +78,8 @@ export default function PeoplePage() {
         rowActions={(e) => personActions(e, router)}
         bulk={[
           { label: 'Move department', icon: Building2, run: (rows) => movePeopleDialog(rows) },
-          { label: 'Suspend', icon: UserX, destructive: true, run: async (rows) => { const r = await askReason({ title: `Suspend ${rows.length} people?`, description: 'Devices are revoked and sessions ended for each person.', confirmText: 'Suspend all', destructive: true }); if (r) run(() => rows.forEach((e) => setEmployeeStatus(e.id, 'suspended', r)), { success: `${rows.length} people suspended` }) } },
-          { label: 'Delete', icon: Trash2, destructive: true, run: async (rows) => { const r = await askReason({ title: `Delete ${rows.length} people?`, description: 'Each deletion is recorded separately. Deleting many records at once alerts the CSO.', confirmText: `Delete ${rows.length}`, destructive: true }); if (r) run(() => rows.forEach((e) => deleteEmployee(e.id, r)), { success: `${rows.length} people deleted`, description: 'See Audit › Deleted records' }) } },
+          { label: 'Suspend', icon: UserX, destructive: true, run: async (rows) => { const r = await askReason({ title: `Suspend ${rows.length} people?`, description: 'Devices are revoked and sessions ended for each person.', confirmText: 'Suspend all', destructive: true }); if (r) run(() => Promise.all(rows.map((e) => setEmployeeStatus(e.id, 'suspended', r))), { success: `${rows.length} people suspended` }) } },
+          { label: 'Delete', icon: Trash2, destructive: true, run: async (rows) => { const r = await askReason({ title: `Delete ${rows.length} people?`, description: 'Each deletion is recorded separately. Deleting many records at once alerts the CSO.', confirmText: `Delete ${rows.length}`, destructive: true }); if (r) run(() => Promise.all(rows.map((e) => deleteEmployee(e.id, r))), { success: `${rows.length} people deleted`, description: 'See Audit › Deleted records' }) } },
         ]}
         empty={{ title: 'No people yet', description: 'Add people one by one, import a CSV, or sync from your HRMS.', action: <Button onClick={() => router.push('/people/new')}><UserPlus className="size-4" />Add person</Button> }}
       />
@@ -107,9 +107,9 @@ function ImportDialog({ close }: { close: () => void }) {
       {rows.length > 0 && <div className="rounded-lg border p-3 text-sm">{rows.length} rows ready to import: {rows.slice(0, 3).map((r) => r[0]).join(', ')}{rows.length > 3 ? '…' : ''}</div>}
       <DialogFooter>
         <Button variant="outline" onClick={close}>Cancel</Button>
-        <Button disabled={!rows.length} onClick={() => {
+        <Button disabled={!rows.length} onClick={async () => {
           let ok = 0; const fails: string[] = []
-          rows.forEach((r) => { try { const dep = depts.find((d) => d.code.toLowerCase() === r[4]?.toLowerCase()); if (!dep) throw new Error(`unknown department ${r[4]}`); createEmployee({ name: r[0], empId: r[1], email: r[2], phone: r[3], departmentId: dep.id, designation: r[5], role: 'employee', clearance: 'general' }); ok++ } catch (e) { fails.push(`${r[0]}: ${(e as Error).message}`) } })
+          for (const r of rows) { try { const dep = depts.find((d) => d.code.toLowerCase() === r[4]?.toLowerCase()); if (!dep) throw new Error(`unknown department ${r[4]}`); await createEmployee({ name: r[0], empId: r[1], email: r[2], phone: r[3], departmentId: dep.id, designation: r[5], role: 'employee', clearance: 'general' }); ok++ } catch (e) { fails.push(`${r[0]}: ${(e as Error).message}`) } }
           if (ok) toast.success(`Imported ${ok} people`, { description: 'Biometric enrolment pending for each' })
           if (fails.length) toast.error(`${fails.length} rows skipped`, { description: fails.slice(0, 3).join(' · ') })
           close()
