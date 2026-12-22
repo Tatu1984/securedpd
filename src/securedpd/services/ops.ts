@@ -1,6 +1,6 @@
 import { action } from '../data/action'
 // Cameras, visitors, emergency, digital access, reports and settings services.
-import { db, getActor, insert, notify, nowIso, patch, recordAudit, softDelete, uid, useStore, ValidationError, PermissionError } from '../data/store'
+import { db, getActor, getRequestContext, insert, notify, nowIso, patch, recordAudit, softDelete, uid, useStore, ValidationError, PermissionError } from '../data/store'
 import type { ApiKey, Camera, Challenge, DBState, Emergency, ReportRun, ReportSchedule, Settings, Visit, Visitor, Workstation } from '../data/types'
 import { raiseIncident } from './incidents'
 
@@ -201,19 +201,26 @@ export const closeEmergency = action('ops.closeEmergency', function closeEmergen
 })
 
 // ================= digital access =================
-export const createChallenge = action('ops.createChallenge', function createChallenge(workstationId: string): Challenge {
+export const createChallenge = action('ops.createChallenge', function createChallenge(workstationId: string, targetId: string | null = null): Challenge {
   const now = nowIso()
-  const c: Challenge = { id: uid('chl'), createdAt: now, updatedAt: now, workstationId, personId: null, status: 'pending', approvedAt: null, deviceId: null }
-  const w = db().workstations.find((x) => x.id === workstationId)!
+  const w = db().workstations.find((x) => x.id === workstationId)
+  if (!w) throw new ValidationError('Unknown workstation')
+  if (targetId && !db().employees.some((e) => e.id === targetId && !e.deletedAt)) throw new ValidationError('No such user')
+  const c: Challenge = { id: uid('chl'), createdAt: now, updatedAt: now, workstationId, targetId, personId: null, status: 'pending', approvedAt: null, deviceId: null }
   return insert('challenges', c, { type: 'challenge', label: `Sign-in challenge · ${w.name}`, action: 'WORKSTATION_CHALLENGE' })
 })
 export const approveChallenge = action('ops.approveChallenge', function approveChallenge(id: string, personId: string) {
   const d = db()
-  const c = d.challenges.find((x) => x.id === id)!
+  const c = d.challenges.find((x) => x.id === id)
+  if (!c) throw new ValidationError('This sign-in request no longer exists')
   if (c.status !== 'pending') throw new ValidationError(`This challenge is ${c.status}`)
-  const e = d.employees.find((x) => x.id === personId)!
+  if (Date.now() - new Date(c.createdAt).getTime() > 3 * 60_000) { patch('challenges', id, { status: 'expired' }, { type: 'challenge', silent: true }); throw new ValidationError('This sign-in request expired') }
+  if (c.targetId && c.targetId !== personId) throw new PermissionError('This sign-in was requested for someone else')
+  const e = d.employees.find((x) => x.id === personId)
+  if (!e) throw new ValidationError('Unknown user')
   if (e.status !== 'active') throw new ValidationError(`${e.name} is ${e.status}`)
-  const dev = d.devices.find((x) => x.userId === personId && x.kind === 'phone' && x.status === 'active')
+  const ctxDev = getRequestContext()?.appDeviceId
+  const dev = d.devices.find((x) => x.userId === personId && x.kind === 'phone' && x.status === 'active' && (!ctxDev || x.id === ctxDev))
   if (!dev) throw new ValidationError('No active bound phone for this person')
   const w = d.workstations.find((x) => x.id === c.workstationId)!
   patch('challenges', id, { status: 'approved', personId, approvedAt: nowIso(), deviceId: dev.id }, { type: 'challenge', label: `Sign-in · ${w.name}`, action: 'WORKSTATION_CHALLENGE_APPROVED' })

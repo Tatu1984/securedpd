@@ -46,10 +46,11 @@ const nextConfig: NextConfig = {
 
     return [
       {
-        // Security headers for all routes
+        // Security headers for all routes. The phone app (/app) may be framed by our own pages only
+        // (the workstation simulator embeds it); everything else may not be framed at all.
         source: '/:path*',
         headers: [
-          { key: 'X-Frame-Options', value: 'DENY' },
+          { key: 'X-Frame-Options', value: 'SAMEORIGIN' },
           { key: 'X-Content-Type-Options', value: 'nosniff' },
           { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
           { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=(self)' },
@@ -66,7 +67,7 @@ const nextConfig: NextConfig = {
               "connect-src 'self' https: https://*.sentry.io wss: ws:",
               // media-src lets the <video> element play HLS segments (blob:/https).
               "media-src 'self' blob: data: https:",
-              "frame-ancestors 'none'",
+              "frame-ancestors 'self'",
               "base-uri 'self'",
               "form-action 'self'",
             ].join('; '),

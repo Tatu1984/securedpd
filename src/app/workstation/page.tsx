@@ -9,10 +9,9 @@ import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useStore } from '@/securedpd/data/store'
 import { Splash, useBootstrap } from '@/securedpd/ui/shell/console-shell'
-import { setAppUser } from '@/securedpd/data/action'
 import { QR } from '@/securedpd/ui/visitor-actions'
 import { Avatar } from '@/securedpd/ui/kit'
-import { createChallenge, approveChallenge, denyChallenge, passwordSignIn, lockWorkstation } from '@/securedpd/services/ops'
+import { createChallenge, denyChallenge, passwordSignIn, lockWorkstation } from '@/securedpd/services/ops'
 import { ValidationError, PermissionError } from '@/securedpd/data/store'
 
 export default function WorkstationPage() {
@@ -26,28 +25,34 @@ function Sim() {
   const [wsId, setWsId] = React.useState(sp.get('ws') ?? 'ws-002')
   const [mode, setMode] = React.useState<'lock' | 'phone' | 'password'>('lock')
   const [chId, setChId] = React.useState<string | null>(null)
-  const [who, setWho] = React.useState('emp-011')
+  const [username, setUsername] = React.useState('')
   const [clock, setClock] = React.useState(new Date())
-  const [approving, setApproving] = React.useState(false)
   React.useEffect(() => { const t = setInterval(() => setClock(new Date()), 1000); return () => clearInterval(t) }, [])
   const signedIn = useStore((s) => s.signedIn)
   useBootstrap()
   React.useEffect(() => { if (hydrated && !signedIn) location.href = '/login?next=/workstation' }, [hydrated, signedIn])
-  React.useEffect(() => { setAppUser(who) }, [who])
   React.useEffect(() => { const t = setInterval(() => { const s = useStore.getState(); if (s.signedIn && !document.hidden) s.refresh().catch(() => {}) }, 2000); return () => clearInterval(t) }, [])
+  // When the phone approves, the workstation unlocks (its status turns in_use); say so once.
+  const approvedCh = useStore((st) => (chId ? st.db?.challenges.find((c) => c.id === chId && c.status === 'approved') : undefined))
+  const announced = React.useRef<string | null>(null)
+  React.useEffect(() => {
+    if (!approvedCh || announced.current === approvedCh.id) return
+    announced.current = approvedCh.id
+    toast.success('Signed in with phone approval', { description: 'Recorded with IP and device' })
+  }, [approvedCh])
   if (!hydrated || !db) return <Splash />
   const ws = db.workstations.find((w) => w.id === wsId) ?? db.workstations[0]
   const ch = db.challenges.find((c) => c.id === chId)
   const user = db.employees.find((e) => e.id === ws.currentUserId)
-  const approver = db.employees.find((e) => e.id === who)
+  const target = ch?.targetId ? db.employees.find((e) => e.id === ch.targetId) : undefined
 
-  const startPhone = async () => { try { const c = await createChallenge(ws.id); setChId(c.id); setMode('phone') } catch (e) { toast.error('Could not start sign-in', { description: (e as Error).message }) } }
-  const approve = () => {
-    setApproving(true)
-    setTimeout(async () => {
-      try { await approveChallenge(chId!, who); toast.success(`Signed in as ${approver?.name}`, { description: `${ws.name} · approved on phone · recorded with IP and device` }); setMode('lock') } catch (e) { toast.error('Approval failed', { description: (e as Error).message }) }
-      setApproving(false)
-    }, 1200)
+  // The user types who they are; the request goes to that person's bound phone only.
+  const startPhone = async (e?: React.FormEvent) => {
+    e?.preventDefault()
+    const u = username.trim().toLowerCase()
+    const emp = db.employees.find((x) => !x.deletedAt && (x.email.toLowerCase() === u || x.email.toLowerCase().split('@')[0] === u))
+    if (!emp) { toast.error('Unknown username', { description: 'Use your work email or the part before @' }); return }
+    try { const c = await createChallenge(ws.id, emp.id); setChId(c.id); setMode('phone') } catch (err) { toast.error('Could not start sign-in', { description: (err as Error).message }) }
   }
 
   return (
@@ -71,16 +76,19 @@ function Sim() {
               <Avatar name={user.name} size={84} />
               <div className="text-xl font-semibold">{user.name}</div>
               <div className="flex items-center gap-1.5 text-sm text-emerald-300"><ShieldCheck className="size-4" />Signed in with phone approval</div>
-              <Button variant="outline" className="mt-2 border-white/20 bg-white/5" onClick={async () => { await lockWorkstation(ws.id, 'Locked by user'); toast('Workstation locked', { description: 'Session ended and recorded' }) }}><Lock className="size-4" />Lock</Button>
+              <Button variant="outline" className="mt-2 border-white/20 bg-white/5" onClick={async () => { await lockWorkstation(ws.id, 'Locked by user'); setMode('lock'); setChId(null); setUsername(''); toast('Workstation locked', { description: 'Session ended and recorded' }) }}><Lock className="size-4" />Lock</Button>
             </div>
           ) : mode === 'lock' ? (
             <div className="mt-12 flex flex-col items-center gap-4">
               <div className="grid size-20 place-items-center rounded-full bg-white/10"><Lock className="size-8" /></div>
               <div className="text-lg">{ws.name}</div>
-              <div className="flex gap-2">
-                <Button size="lg" onClick={startPhone}><Smartphone className="size-4" />Sign in with my phone</Button>
-                <Button size="lg" variant="outline" className="border-white/20 bg-white/5" onClick={() => setMode('password')}><KeyRound className="size-4" />Password</Button>
-              </div>
+              <form onSubmit={startPhone} className="flex w-80 flex-col gap-2">
+                <Input value={username} onChange={(e) => setUsername(e.target.value)} placeholder="Username (e.g. sudipto.mitra)" className="border-white/20 bg-white/10" aria-label="Username" />
+                <div className="flex gap-2">
+                  <Button type="submit" size="lg" className="flex-1" disabled={!username.trim()}><Smartphone className="size-4" />Sign in with my phone</Button>
+                  <Button type="button" size="lg" variant="outline" className="border-white/20 bg-white/5" onClick={() => setMode('password')}><KeyRound className="size-4" />Password</Button>
+                </div>
+              </form>
             </div>
           ) : mode === 'password' ? (
             <form className="mt-12 flex w-80 flex-col gap-3" onSubmit={async (e) => { e.preventDefault(); try { await passwordSignIn(ws.id); toast.success('Signed in with password (exception workstation)') } catch (err) { toast.error(err instanceof PermissionError || err instanceof ValidationError ? 'Password sign-in blocked' : 'Error', { description: (err as Error).message }) } }}>
@@ -92,35 +100,17 @@ function Sim() {
           ) : (
             <div className="mt-10 flex flex-col items-center gap-3">
               <QR value={`securedpd://approve/${chId}`} size={170} />
-              <div className="flex items-center gap-2 text-sm text-white/80">{ch?.status === 'pending' ? <><Loader2 className="size-4 animate-spin" />Waiting for approval on your phone…</> : ch?.status === 'denied' ? <><X className="size-4 text-rose-300" />Denied on the phone</> : null}</div>
+              <div className="flex items-center gap-2 text-sm text-white/80">{ch?.status === 'pending' ? <><Loader2 className="size-4 animate-spin" />Waiting for {target?.name.split(' ')[0] ?? 'you'} to approve on their phone…</> : ch?.status === 'denied' ? <><X className="size-4 text-rose-300" />Denied on the phone</> : null}</div>
               <button className="text-sm text-white/60 hover:text-white" onClick={async () => { if (chId && ch?.status === 'pending') await denyChallenge(chId); setMode('lock') }}>Cancel</button>
             </div>
           )}
         </div>
 
-        <aside className="flex flex-col items-center justify-center border-l border-white/10 bg-black/30 p-6">
-          <div className="mb-3 text-xs tracking-wider text-white/50 uppercase">Employee&apos;s phone (simulated)</div>
-          <div className="w-[260px] rounded-[38px] border-[6px] border-slate-700 bg-slate-950 p-4 shadow-2xl">
-            <div className="mx-auto mb-4 h-1.5 w-16 rounded-full bg-slate-700" />
-            <div className="mb-3 text-xs text-white/60">SecuredPD</div>
-            <Select value={who} onValueChange={setWho}>
-              <SelectTrigger className="mb-3 h-8 border-white/10 bg-white/5 text-xs"><SelectValue /></SelectTrigger>
-              <SelectContent className="max-h-64">{db.employees.filter((e) => !e.deletedAt).slice(0, 60).map((e) => <SelectItem key={e.id} value={e.id}>{e.name}</SelectItem>)}</SelectContent>
-            </Select>
-            {mode === 'phone' && ch?.status === 'pending' ? (
-              <div className="rounded-2xl bg-white/5 p-4 text-center">
-                <Monitor className="mx-auto size-7 text-violet-300" />
-                <div className="mt-2 text-sm font-semibold">Sign in to {ws.name}?</div>
-                <div className="mt-1 text-[11px] text-white/60">{ws.hostname}<br />{ws.location}</div>
-                <div className="mt-4 grid grid-cols-2 gap-2">
-                  <Button size="sm" variant="outline" className="border-white/20 bg-transparent" onClick={async () => { await denyChallenge(chId!); toast('Sign-in denied on phone') }}>Deny</Button>
-                  <Button size="sm" onClick={approve} disabled={approving}>{approving ? <Loader2 className="size-4 animate-spin" /> : <Fingerprint className="size-4" />}Approve</Button>
-                </div>
-                <div className="mt-2 text-[10px] text-white/50">Face ID / fingerprint required</div>
-              </div>
-            ) : (
-              <div className="rounded-2xl bg-white/5 p-6 text-center text-xs text-white/60"><Check className="mx-auto mb-2 size-6 text-emerald-300" />No pending sign-in requests</div>
-            )}
+        <aside className="flex flex-col items-center justify-center border-l border-white/10 bg-black/30 p-4">
+          <div className="mb-2 text-xs tracking-wider text-white/50 uppercase">The employee&apos;s phone</div>
+          <p className="mb-3 max-w-[300px] text-center text-[11px] text-white/50">This is the real SecuredPD app, bound in this browser. Approvals come only from the phone bound to the username typed.</p>
+          <div className="h-[690px] w-[340px] overflow-hidden rounded-[36px]">
+            <iframe title="SecuredPD phone app" src="/app" className="origin-top-left border-0" style={{ width: 420, height: 862, transform: 'scale(0.8)' }} />
           </div>
         </aside>
       </div>

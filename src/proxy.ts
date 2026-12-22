@@ -314,7 +314,9 @@ export async function proxy(request: NextRequest) {
   }
 
   // Add security headers
-  response.headers.set('X-Frame-Options', 'DENY')
+  // Only the phone app may be framed, and only by our own pages (workstation simulator).
+  const frameable = pathname === '/app'
+  response.headers.set('X-Frame-Options', frameable ? 'SAMEORIGIN' : 'DENY')
   response.headers.set('X-Content-Type-Options', 'nosniff')
   response.headers.set('X-XSS-Protection', '1; mode=block')
   response.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin')
@@ -345,7 +347,7 @@ export async function proxy(request: NextRequest) {
         // HLS video playback: the <video> element and hls.js load segments via
         // blob: URLs and from the ingest host (self / public https).
         "media-src 'self' blob: data: https:",
-        "frame-ancestors 'none'",
+        frameable ? "frame-ancestors 'self'" : "frame-ancestors 'none'",
         "base-uri 'self'",
         "form-action 'self'",
       ].join('; ')

@@ -15,10 +15,19 @@ export function listActions() {
   return [...registry.keys()]
 }
 
-let appUserId: string | null = null
-/** The employee app and workstation simulator act as a specific employee (sent as a header). */
-export function setAppUser(id: string | null) {
-  appUserId = id
+let deviceAuth: (() => Promise<string>) | null = null
+/** The employee app signs its requests with its bound phone's short-lived token (see device-key.ts). */
+export function setDeviceAuth(fn: (() => Promise<string>) | null) {
+  deviceAuth = fn
+}
+export function inDeviceMode() {
+  return !!deviceAuth
+}
+/** fetch for the API: adds the phone's token when running as the employee app. */
+export async function apiFetch(url: string, init: RequestInit = {}) {
+  const headers = new Headers(init.headers)
+  if (deviceAuth) headers.set('Authorization', `Bearer ${await deviceAuth()}`)
+  return fetch(url, { ...init, headers })
 }
 
 import { ValidationError, PermissionError } from './errors'
@@ -40,9 +49,9 @@ export function setAuthLostHandler(h: () => void) {
 }
 
 export async function callAction(name: string, args: unknown[]): Promise<any> {
-  const res = await fetch('/api/v1/actions', {
+  const res = await apiFetch('/api/v1/actions', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...(appUserId ? { 'x-spd-app-user': appUserId } : {}) },
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ name, args }),
   })
   const body = await res.json().catch(() => ({ error: 'The server returned an invalid response' }))

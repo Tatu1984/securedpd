@@ -21,20 +21,55 @@ import { cn } from '@/lib/utils'
 export default function LoginPage() {
   const hydrated = useStore((s) => s.hydrated)
   const personas = useStore((s) => s.personas)
+  const demoLogin = useStore((s) => s.demoLogin)
   const signIn = useStore((s) => s.signIn)
+  const signedInWithPhone = useStore((s) => s.signedInWithPhone)
   const router = useRouter()
   const [selected, setSelected] = React.useState('p-cso')
   const [email, setEmail] = React.useState('')
   const [stage, setStage] = React.useState<'idle' | 'approve' | 'done'>('idle')
+  const [pending, setPending] = React.useState<{ id: string; key: string; number: number; expiresAt: number } | null>(null)
+  const [error, setError] = React.useState<string | null>(null)
+  const [left, setLeft] = React.useState(0)
   useBootstrap()
   React.useEffect(() => { if (new URLSearchParams(location.search).get('ended')) toast.error('Your session was ended', { description: 'An administrator signed you out, or the session expired. Sign in again.' }) }, [])
 
-  if (!hydrated || !personas.length) return <Splash />
-  const p = personas.find((x) => x.id === selected)!
+  const goHome = React.useCallback((role: Parameters<typeof homeFor>[0]) => {
+    const next = new URLSearchParams(location.search).get('next')
+    router.push(next && next.startsWith('/') && !next.startsWith('//') ? next : homeFor(role))
+  }, [router])
+
+  // Wait for the phone: poll the request with the key only this browser holds.
+  React.useEffect(() => {
+    if (!pending) return
+    let stop = false
+    const t = setInterval(async () => {
+      setLeft(Math.max(0, Math.round((pending.expiresAt - Date.now()) / 1000)))
+      const r = await fetch(`/api/v1/auth/status?id=${encodeURIComponent(pending.id)}&key=${encodeURIComponent(pending.key)}`).then((x) => x.json()).catch(() => null)
+      if (stop || !r) return
+      if (r.status === 'approved') {
+        stop = true; clearInterval(t)
+        setStage('done')
+        try {
+          const me = await signedInWithPhone()
+          toast.success(`Welcome, ${me.name.split(' ')[0]}`, { description: 'Approved on your phone · IP and device recorded in the audit trail' })
+          goHome(me.role)
+        } catch (e) { setStage('idle'); setPending(null); setError((e as Error).message) }
+      } else if (r.status === 'denied' || r.status === 'expired') {
+        stop = true; clearInterval(t)
+        setStage('idle'); setPending(null)
+        setError(r.status === 'denied' ? (r.reason ?? 'The sign-in was denied on the phone') : 'The request expired. Try again.')
+      }
+    }, 1500)
+    return () => { stop = true; clearInterval(t) }
+  }, [pending, signedInWithPhone, goHome])
+
+  if (!hydrated) return <Splash />
+  const p = personas.find((x) => x.id === selected) ?? personas[0]
 
   const go = (id: string) => {
     const persona = personas.find((x) => x.id === id)!
-    setStage('approve')
+    setStage('approve'); setPending(null)
     setTimeout(async () => {
       try {
         await signIn(id)
@@ -44,21 +79,20 @@ export default function LoginPage() {
         return
       }
       setStage('done')
-      toast.success(`Welcome, ${persona.name.split(' ')[0]}`, { description: 'Your real IP address and device were recorded in the audit trail' })
-      const next = new URLSearchParams(location.search).get('next')
-      router.push(next && next.startsWith('/') ? next : homeFor(persona.role))
-    }, 900)
+      toast.success(`Welcome, ${persona.name.split(' ')[0]}`, { description: 'Demo sign-in · your real IP address and device were recorded in the audit trail' })
+      goHome(persona.role)
+    }, 600)
   }
 
-  const emailSignIn = (e: React.FormEvent) => {
+  const emailSignIn = async (e: React.FormEvent) => {
     e.preventDefault()
-    const match = personas.find((x) => `${x.name.toLowerCase().replace(' ', '.')}@hqcampus.in` === email.trim().toLowerCase())
-    if (!match) {
-      toast.error('No account for that email', { description: 'Use a demo persona below, e.g. sudipto.mitra@hqcampus.in' })
-      return
-    }
-    setSelected(match.id)
-    go(match.id)
+    setError(null)
+    const r = await fetch('/api/v1/auth/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: email.trim() }) })
+    const body = await r.json().catch(() => ({}))
+    if (!r.ok) { setError(body.error ?? 'Sign-in failed'); return }
+    setPending({ id: body.id, key: body.key, number: body.number, expiresAt: Date.now() + body.expiresIn * 1000 })
+    setLeft(body.expiresIn)
+    setStage('approve')
   }
 
   return (
@@ -85,20 +119,31 @@ export default function LoginPage() {
             <div className="flex flex-col items-center py-10 text-center">
               <div className="relative grid size-20 place-items-center rounded-3xl bg-violet-500/15 text-violet-300"><Smartphone className="size-9" /><span className="absolute -right-1 -bottom-1 grid size-7 place-items-center rounded-full bg-[#05070d]"><Loader2 className="size-4 animate-spin text-emerald-300" /></span></div>
               <div className="mt-5 text-lg font-semibold">Approve on your phone</div>
-              <p className="mt-1 max-w-xs text-sm text-muted-foreground">We sent a sign-in request to {p.name.split(' ')[0]}&apos;s bound device. Confirm with Face ID / fingerprint.</p>
-              <div className="mono mt-4 text-xs text-muted-foreground">{p.ip} · {p.device.label}</div>
+              {pending ? (
+                <>
+                  <p className="mt-1 max-w-xs text-sm text-muted-foreground">Open SecuredPD on your bound phone and tap this number:</p>
+                  <div className="mt-4 font-mono text-6xl font-semibold tracking-tight text-white">{pending.number}</div>
+                  <div className="mt-4 text-xs text-muted-foreground">Expires in {left}s</div>
+                  <button className="mt-3 text-xs text-muted-foreground underline hover:text-foreground" onClick={() => { setPending(null); setStage('idle') }}>Cancel</button>
+                </>
+              ) : (
+                <p className="mt-1 max-w-xs text-sm text-muted-foreground">Signing in as {p?.name}…</p>
+              )}
             </div>
           ) : (
             <>
               <div className="text-xl font-semibold">Sign in</div>
-              <p className="mt-1 text-sm text-muted-foreground">Passwordless: approve on your bound phone or use a passkey.</p>
+              <p className="mt-1 text-sm text-muted-foreground">No passwords: enter your work email and approve on your bound phone.</p>
               <form onSubmit={emailSignIn} className="mt-5 space-y-2">
                 <Label htmlFor="email">Work email</Label>
                 <div className="flex gap-2">
                   <div className="relative flex-1"><Mail className="absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" /><Input id="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@hqcampus.in" className="h-10 pl-9" /></div>
-                  <Button type="submit" className="h-10">Continue<ArrowRight className="size-4" /></Button>
+                  <Button type="submit" className="h-10" disabled={!email.trim()}>Continue<ArrowRight className="size-4" /></Button>
                 </div>
+                {error && <div className="rounded-lg border border-rose-400/30 bg-rose-500/10 p-2.5 text-sm text-rose-200">{error}</div>}
               </form>
+              {demoLogin && personas.length > 0 && p && (
+                <>
               <div className="my-5 flex items-center gap-3 text-[11px] tracking-wider text-muted-foreground uppercase"><span className="h-px flex-1 bg-border" />or choose a demo persona<span className="h-px flex-1 bg-border" /></div>
               <div className="grid max-h-[300px] gap-1.5 overflow-y-auto pr-1 scrollbar-thin sm:grid-cols-2">
                 {personas.map((x) => (
@@ -109,6 +154,8 @@ export default function LoginPage() {
                 ))}
               </div>
               <Button className="mt-4 h-11 w-full text-[15px]" onClick={() => go(selected)}><Fingerprint className="size-4" />Sign in as {p.name}</Button>
+                </>
+              )}
               <div className="mt-3 flex items-center justify-between text-xs text-muted-foreground">
                 <button className="hover:text-foreground" onClick={() => openCustom((close) => (
                   <DialogContent>
@@ -117,7 +164,7 @@ export default function LoginPage() {
                     <DialogFooter><Button onClick={() => { toast.success('Help request sent to Security', { description: 'The desk will contact you shortly' }); close() }}>Contact Security desk</Button></DialogFooter>
                   </DialogContent>
                 ))}>Lost your phone?</button>
-                <span className="mono">{p.ip}</span>
+                <a href="/app" className="hover:text-foreground">Set up the phone app →</a>
               </div>
             </>
           )}

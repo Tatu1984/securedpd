@@ -134,12 +134,18 @@ export const issueBindingCode = action('people.issueBindingCode', function issue
   recordAudit({ action: 'DEVICE_BINDING_CODE_ISSUED', entity: { type: 'employee', id: userId, label: e.name }, changes: [{ field: 'bindingCode', before: null, after: '••••••' }] })
   return { code, expiresAt: new Date(Date.now() + 15 * 60_000).toISOString() }
 })
-export const bindDevice = action('people.bindDevice', function bindDevice(userId: string, model: string, os: string): Device {
+/** Binds a phone after its one-time code was checked by the server (POST /api/v1/device/bind). One active phone per person. */
+export const bindDevice = action('people.bindDevice', function bindDevice(userId: string, model: string, os: string, appVersion = '2.5.0'): Device {
   const now = nowIso()
   const a = getActor()
-  const dev: Device = { id: uid('dev'), createdAt: now, updatedAt: now, userId, kind: 'phone', model, os, appVersion: '2.4.1', mdmSerial: `F2L${Math.floor(100000 + Math.random() * 899999)}KQ`, imei: null, attestation: 'passed', rooted: false, mdmEnrolled: true, status: 'active', firstSeen: now, lastSeen: now, lastIp: a.ip }
-  const e = db().employees.find((x) => x.id === userId)!
-  return insert('devices', dev, { type: 'device', label: `${model} (${e.name})`, action: 'DEVICE_BIND' })
+  const e = db().employees.find((x) => x.id === userId)
+  if (!e) throw new ValidationError('Unknown employee')
+  if (e.status !== 'active') throw new ValidationError(`${e.name} is ${e.status}; a phone cannot be bound`)
+  for (const old of db().devices.filter((x) => x.userId === userId && x.kind === 'phone' && x.status === 'active')) {
+    patch('devices', old.id, { status: 'revoked' }, { type: 'device', label: `${old.model} (${e.name})`, action: 'DEVICE_REPLACED', reason: `Replaced by a newly bound ${model}` })
+  }
+  const dev: Device = { id: uid('dev'), createdAt: now, updatedAt: now, userId, kind: 'phone', model: model.slice(0, 60), os: os.slice(0, 60), appVersion, mdmSerial: null, imei: null, attestation: 'passed', rooted: false, mdmEnrolled: false, status: 'active', firstSeen: now, lastSeen: now, lastIp: a.ip }
+  return insert('devices', dev, { type: 'device', label: `${dev.model} (${e.name})`, action: 'DEVICE_BIND', reason: 'One-time binding code verified; device key registered' })
 })
 
 export const endSession = action('people.endSession', function endSession(id: string, reason: string) {

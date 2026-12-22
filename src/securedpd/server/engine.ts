@@ -95,9 +95,26 @@ const ACTION_ROLES: Record<string, Role[]> = {
   'plans.update': ADMIN,
   'plans.delete': ADMIN,
   'plans.saveLayout': ADMIN,
+  'people.issueBindingCode': [...ADMIN, 'security_supervisor'],
 }
-// Actions the employee app / workstation simulator may perform as an employee (x-spd-app-user).
-const APP_ACTIONS = new Set(['people.bindDevice', 'people.markDeviceLost', 'access.tap', 'access.submitAccessRequest', 'access.cancelAccessRequest', 'ops.registerVisit', 'ops.approveVisit', 'ops.approveChallenge', 'ops.denyChallenge', 'ops.createChallenge', 'ops.passwordSignIn', 'ops.lockWorkstation', 'vehicles.manualDecision', 'incidents.raiseIncident', 'audit.log', 'notifications.markRead'])
+// What a bound phone may do, and only as its own employee. The employee comes from the phone's signed
+// device token, never from the request. Each rule checks that the arguments refer to that employee.
+type AppRule = (args: unknown[], uid: string, d: DBState) => boolean
+const self = (v: unknown, uid: string) => v === uid
+const APP_RULES: Record<string, AppRule> = {
+  'access.tap': (a, u) => self(a[0], u),
+  'access.submitAccessRequest': (a, u) => self((a[0] as { personId?: string })?.personId, u),
+  'access.cancelAccessRequest': (a, u, d) => d.accessRequests.some((r) => r.id === a[0] && r.personId === u),
+  'ops.registerVisit': (a, u) => self((a[0] as { hostId?: string })?.hostId, u),
+  'ops.approveVisit': (a, u, d) => d.visits.some((v) => v.id === a[0] && v.hostId === u),
+  'ops.approveChallenge': (a, u, d) => self(a[1], u) && d.challenges.some((c) => c.id === a[0] && (!c.targetId || c.targetId === u)),
+  'ops.denyChallenge': (a, u, d) => d.challenges.some((c) => c.id === a[0] && (!c.targetId || c.targetId === u)),
+  'people.markDeviceLost': (a, u, d) => d.devices.some((x) => x.id === a[0] && x.userId === u),
+  'vehicles.manualDecision': (_a, u, d) => ['security_officer', 'security_supervisor', 'cso'].includes(d.employees.find((e) => e.id === u)?.role ?? ''),
+  'incidents.raiseIncident': () => true,
+  'audit.log': () => true,
+  'notifications.markRead': () => true,
+}
 
 export interface ExecResult { result: unknown; payload: StatePayload }
 
@@ -131,20 +148,34 @@ function computeDelta(before: DBState, after: DBState, newVer: number) {
   return { rows, removed, audit }
 }
 
+/** A signed-in principal: a demo persona (p-…) or any employee (emp:<id>) who signed in with their phone. */
 export function personaOf(id: string): Persona | undefined {
-  return useStore.getState().personas.find((p) => p.id === id)
+  const s = useStore.getState()
+  const p = s.personas.find((x) => x.id === id)
+  if (p) return p
+  if (!id.startsWith('emp:') || !s.db) return undefined
+  const e = s.db.employees.find((x) => x.id === id.slice(4) && !x.deletedAt)
+  if (!e) return undefined
+  return { id, employeeId: e.id, name: e.name, role: e.role, title: e.designation, ip: '', geo: { city: '', country: '' }, device: { id: '', label: '' }, site: e.site }
 }
 
-export async function execute(name: string, args: unknown[], ctx: RequestContext): Promise<ExecResult> {
+/** Runs an action. `internal` is for the server's own steps (sign-in, binding, jobs), which are checked by their endpoint. */
+export async function execute(name: string, args: unknown[], ctx: RequestContext, opts: { internal?: boolean } = {}): Promise<ExecResult> {
   return serial(async () => {
     await ensureLoaded()
     const impl = getAction(name)
     if (!impl) throw new ValidationError(`Unknown action ${name}`)
-    if (ctx.appUserId && !APP_ACTIONS.has(name)) throw new PermissionError('This action is not available in the employee app')
-    if (!ctx.appUserId) {
-      const role = personaOf(ctx.personaId)?.role
-      const allowed = ACTION_ROLES[name]
-      if (allowed && role && !allowed.includes(role)) throw new PermissionError('Your role is not allowed to do this')
+    if (!opts.internal) {
+      if (ctx.appUserId) {
+        const rule = APP_RULES[name]
+        if (!rule) throw new PermissionError('This action is not available in the employee app')
+        if (!rule(args, ctx.appUserId, useStore.getState().db as DBState)) throw new PermissionError('The app can only do this for your own account')
+      } else {
+        const who = personaOf(ctx.personaId)
+        if (!who) throw new PermissionError('Your account is no longer active')
+        const allowed = ACTION_ROLES[name]
+        if (allowed && !allowed.includes(who.role)) throw new PermissionError('Your role is not allowed to do this')
+      }
     }
     const before = snapshot()
     setRequestContext(ctx)

@@ -6,8 +6,9 @@ import { create } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
 import type { AuditChange, AuditRecord, CollectionName, Collections, DBState, Notification, Persona, Role } from './types'
 import { hashRecord } from './hash'
+import { DeviceRevoked } from './device-key'
 import { ValidationError, PermissionError } from './errors'
-import { setDeltaHandler, setAuthLostHandler, callAction } from './action'
+import { setDeltaHandler, setAuthLostHandler, callAction, apiFetch, inDeviceMode } from './action'
 
 export { ValidationError, PermissionError }
 
@@ -20,6 +21,10 @@ interface Store {
   db: DBState | null
   personas: Persona[]
   personaId: string
+  /** The signed-in principal (a demo persona, or any employee who signed in with their phone). */
+  me: Persona | null
+  /** Whether demo persona sign-in is enabled on this server. */
+  demoLogin: boolean
   signedIn: boolean
   simulation: boolean
   hydrated: boolean
@@ -28,6 +33,7 @@ interface Store {
   refresh: () => Promise<void>
   resetDemo: () => Promise<void>
   signIn: (personaId: string) => Promise<void>
+  signedInWithPhone: () => Promise<Persona>
   signOut: () => Promise<void>
   setSimulation: (on: boolean) => void
 }
@@ -38,23 +44,37 @@ export const useStore = create<Store>()((set, get) => ({
   db: null,
   personas: [],
   personaId: 'p-cso',
+  me: null,
+  demoLogin: false,
   signedIn: false,
   simulation: isBrowser ? localStorage.getItem('securedpd-sim') !== 'off' : false,
   hydrated: false,
   version: 0,
   bootstrap: async () => {
+    const cfg: { demoLogin?: boolean } = await fetch('/api/v1/auth/config').then((r) => (r.ok ? r.json() : {})).catch(() => ({}))
+    if (inDeviceMode()) {
+      // The employee app: identity comes from the bound phone's key, not a console session.
+      set({ demoLogin: !!cfg.demoLogin, signedIn: true })
+      await get().refresh().catch(() => {})
+      set({ hydrated: true })
+      return
+    }
     const [me, personas] = await Promise.all([
       fetch('/api/v1/auth/me').then((r) => (r.ok ? r.json() : null)).catch(() => null),
       fetch('/api/v1/auth/personas').then((r) => (r.ok ? r.json() : [])).catch(() => []),
     ])
-    set({ personas, signedIn: !!me, personaId: me?.personaId ?? get().personaId })
+    set({ personas, demoLogin: !!cfg.demoLogin, signedIn: !!me, personaId: me?.personaId ?? get().personaId, me: me?.persona ?? null })
     if (me) await get().refresh()
     set({ hydrated: true })
   },
   refresh: async () => {
     const since = get().db ? get().version : 0
-    const r = await fetch(`/api/v1/state?since=${since}`)
-    if (r.status === 401) { handleAuthLost(); return }
+    const r = await apiFetch(`/api/v1/state?since=${since}`)
+    if (r.status === 401) {
+      // A phone that was revoked or replaced: the app shows its binding screen instead of the console login.
+      if (inDeviceMode()) throw new DeviceRevoked((await r.json().catch(() => ({}))).error ?? 'This phone is no longer authorised')
+      handleAuthLost(); return
+    }
     if (!r.ok) return
     applyState((await r.json()) as StatePayload)
   },
@@ -67,12 +87,21 @@ export const useStore = create<Store>()((set, get) => ({
   signIn: async (personaId) => {
     const r = await fetch('/api/v1/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ personaId }) })
     if (!r.ok) throw new ValidationError((await r.json().catch(() => ({}))).error ?? 'Sign-in failed')
-    set({ personaId, signedIn: true, db: null, version: 0 })
+    const me = await fetch('/api/v1/auth/me').then((x) => (x.ok ? x.json() : null)).catch(() => null)
+    set({ personaId, me: me?.persona ?? null, signedIn: true, db: null, version: 0 })
     await get().refresh()
+  },
+  /** After a phone-approved sign-in the session cookie is set; load who we are and the state. */
+  signedInWithPhone: async () => {
+    const me = await fetch('/api/v1/auth/me').then((x) => (x.ok ? x.json() : null)).catch(() => null)
+    if (!me) throw new ValidationError('Sign-in did not complete')
+    set({ personaId: me.personaId, me: me.persona, signedIn: true, db: null, version: 0 })
+    await get().refresh()
+    return me.persona as Persona
   },
   signOut: async () => {
     await fetch('/api/v1/auth/logout', { method: 'POST' }).catch(() => {})
-    set({ signedIn: false, db: null, version: 0 })
+    set({ signedIn: false, me: null, db: null, version: 0 })
   },
   setSimulation: (on) => {
     if (isBrowser) localStorage.setItem('securedpd-sim', on ? 'on' : 'off')
@@ -81,7 +110,7 @@ export const useStore = create<Store>()((set, get) => ({
 }))
 
 function handleAuthLost() {
-  if (!useStore.getState().signedIn) return
+  if (!useStore.getState().signedIn || inDeviceMode()) return
   useStore.setState({ signedIn: false, db: null, version: 0 })
   if (isBrowser && !location.pathname.startsWith('/login') && !location.pathname.startsWith('/pass')) {
     location.href = '/login?ended=1'
@@ -143,7 +172,7 @@ export function db(): DBState {
 }
 
 // ---------- request context (server) ----------
-export interface RequestContext { personaId: string; ip: string; geo: { city: string; country: string }; deviceLabel: string; deviceId: string; appUserId?: string | null }
+export interface RequestContext { personaId: string; ip: string; geo: { city: string; country: string }; deviceLabel: string; deviceId: string; appUserId?: string | null; appDeviceId?: string | null }
 let requestCtx: RequestContext | null = null
 export function setRequestContext(ctx: RequestContext | null) {
   requestCtx = ctx
@@ -159,13 +188,18 @@ export function getActor(): Persona {
       const e = s.db?.employees.find((x) => x.id === requestCtx!.appUserId)
       if (e) return { id: `app-${e.id}`, employeeId: e.id, name: e.name, role: e.role, title: e.designation, ip: requestCtx.ip, geo: requestCtx.geo, device: { id: requestCtx.deviceId, label: requestCtx.deviceLabel }, site: e.site }
     }
-    const p = s.personas.find((x) => x.id === requestCtx!.personaId) ?? s.personas[0]
+    const pid = requestCtx.personaId
+    const e = pid.startsWith('emp:') ? s.db?.employees.find((x) => x.id === pid.slice(4)) : undefined
+    const p: Persona = e ? { id: pid, employeeId: e.id, name: e.name, role: e.role, title: e.designation, ip: '', geo: requestCtx.geo, device: { id: '', label: '' }, site: e.site }
+      : pid === 'anon' ? { id: 'anon', employeeId: '', name: 'Unauthenticated user', role: 'employee', title: 'Not signed in', ip: '', geo: requestCtx.geo, device: { id: '', label: '' }, site: '' }
+      : s.personas.find((x) => x.id === pid) ?? s.personas[0]
     return { ...p, ip: requestCtx.ip, geo: requestCtx.geo, device: { id: requestCtx.deviceId, label: requestCtx.deviceLabel } }
   }
-  return s.personas.find((p) => p.id === s.personaId) ?? s.personas[0]
+  return s.me ?? s.personas.find((p) => p.id === s.personaId) ?? s.personas[0]
 }
+const NOBODY: Persona = { id: 'anon', employeeId: '', name: 'Signed out', role: 'employee', title: '', ip: '', geo: { city: '', country: '' }, device: { id: '', label: '' }, site: '' }
 export function usePersona(): Persona {
-  return useStore((s) => s.personas.find((p) => p.id === s.personaId) ?? s.personas[0])
+  return useStore((s) => s.me ?? s.personas.find((p) => p.id === s.personaId) ?? s.personas[0] ?? NOBODY)
 }
 
 // ---------- audit ----------

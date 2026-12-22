@@ -1,6 +1,6 @@
 import { action } from '../data/action'
 import { db, getActor, getRequestContext, insert, nowIso, patch, recordAudit, uid, ValidationError, PermissionError, type AuditInput } from '../data/store'
-import type { Geo, Workstation } from '../data/types'
+import type { Geo, LoginEvent, Workstation } from '../data/types'
 import { evaluateAccess } from './access'
 import { stepInside } from '../data/geometry'
 
@@ -53,15 +53,35 @@ function requestGeo(): Geo {
 }
 
 /** Creates a server session and a login record with the real client IP and device. */
-export const authLogin = action('auth.login', function authLogin() {
+export const authLogin = action('auth.login', function authLogin(method: LoginEvent['method'] = 'passkey', approvedOnDeviceId: string | null = null) {
   const a = getActor()
   const ctx = getRequestContext()
   const now = nowIso()
   const sid = uid('ses')
   const geo = requestGeo()
+  const email = db().employees.find((e) => e.id === a.employeeId)?.email ?? a.name
   insert('sessions', { id: sid, createdAt: now, updatedAt: now, userId: a.employeeId, channel: 'web', deviceId: a.device.id, ip: a.ip, geo, userAgent: ctx?.deviceLabel ?? 'Browser', startedAt: now, lastActivity: now, endedAt: null, endReason: null, endedBy: null }, { type: 'session', label: `${a.name} signed in`, action: 'LOGIN' })
-  insert('logins', { id: uid('lg'), createdAt: now, updatedAt: now, userId: a.employeeId, username: `${a.name.toLowerCase().replace(' ', '.')}@hqcampus.in`, at: now, result: 'success', reason: null, method: 'passkey', channel: 'web', ip: a.ip, geo, userAgent: ctx?.deviceLabel ?? 'Browser', deviceId: a.device.id, deviceLabel: a.device.label, risk: [] }, { type: 'login', label: `${a.name} signed in from ${a.ip}`, action: 'LOGIN_RECORDED' })
+  insert('logins', { id: uid('lg'), createdAt: now, updatedAt: now, userId: a.employeeId, username: email, at: now, result: 'success', reason: approvedOnDeviceId ? `Approved on bound phone ${approvedOnDeviceId}` : method === 'passkey' ? 'Demo persona sign-in' : null, method, channel: 'web', ip: a.ip, geo, userAgent: ctx?.deviceLabel ?? 'Browser', deviceId: a.device.id, deviceLabel: a.device.label, risk: [] }, { type: 'login', label: `${a.name} signed in from ${a.ip}`, action: 'LOGIN_RECORDED' })
   return sid
+})
+
+/** Every failed or refused sign-in is recorded too (AUD-001). */
+export const authLoginFailed = action('auth.loginFailed', function authLoginFailed(username: string, userId: string | null, reason: string, method: LoginEvent['method'] = 'mobile_approval') {
+  const ctx = getRequestContext()
+  const now = nowIso()
+  const rec: LoginEvent = { id: uid('lg'), createdAt: now, updatedAt: now, userId, username: username.slice(0, 120), at: now, result: 'failed', reason, method, channel: 'web', ip: ctx?.ip ?? '', geo: requestGeo(), userAgent: ctx?.deviceLabel ?? 'Browser', deviceId: null, deviceLabel: ctx?.deviceLabel ?? 'Browser', risk: reason.includes('push-fatigue') ? ['repeated_failures'] : [] }
+  insert('logins', rec, { type: 'login', label: `Failed sign-in ${rec.username}`, action: 'LOGIN_FAILED', reason })
+  if (reason.includes('push-fatigue') && userId) {
+    insert('risks', { id: uid('risk'), createdAt: now, updatedAt: now, userId, kind: 'repeated_failures', at: now, detail: `Wrong number picked on the phone for a sign-in from ${rec.ip}. Someone may be trying to get the user to approve blindly.`, severity: 'high', status: 'open', ip: rec.ip }, { type: 'risk_detection', label: 'Number-matching failure', action: 'RISK_DETECTED' })
+  }
+  return true
+})
+
+/** The phone's answer to a sign-in request, recorded against the phone's owner. */
+export const authPhoneDecision = action('auth.phoneDecision', function authPhoneDecision(approved: boolean, fromIp: string, fromDevice: string, reason: string) {
+  const a = getActor()
+  recordAudit({ action: approved ? 'LOGIN_APPROVED_ON_PHONE' : 'LOGIN_DENIED_ON_PHONE', entity: { type: 'employee', id: a.employeeId, label: a.name }, reason: `${reason} · request from ${fromIp} (${fromDevice})`, result: approved ? 'success' : 'denied' })
+  return true
 })
 
 export const authLogout = action('auth.logout', function authLogout(sessionId: string) {

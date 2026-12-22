@@ -8,14 +8,16 @@ import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { InputOTP, InputOTPGroup, InputOTPSlot } from '@/components/ui/input-otp'
 import { useStore, useDB, nowIso, recordAudit, uid } from '@/securedpd/data/store'
-import { Splash, useBootstrap } from '@/securedpd/ui/shell/console-shell'
-import { setAppUser } from '@/securedpd/data/action'
+import { apiFetch, setDeviceAuth } from '@/securedpd/data/action'
+import { bindPhone, deviceToken, describeThisDevice, forgetDevice, getBinding, DeviceRevoked, type Binding } from '@/securedpd/data/device-key'
+import { approveChallenge, denyChallenge } from '@/securedpd/services/ops'
+import { Splash } from '@/securedpd/ui/shell/console-shell'
 import { tapAccess, markNotificationRead } from '@/securedpd/services/misc'
 import { QR, registerVisitDialog } from '@/securedpd/ui/visitor-actions'
 import { Avatar, Pill, StatusBadge, Meter } from '@/securedpd/ui/kit'
 import { DialogHost, askReason, run, openForm } from '@/securedpd/ui/dialogs'
 import { effectivePermissions, submitAccessRequest, cancelAccessRequest } from '@/securedpd/services/access'
-import { bindDevice, markDeviceLost } from '@/securedpd/services/people'
+import { markDeviceLost } from '@/securedpd/services/people'
 import { approveVisit } from '@/securedpd/services/ops'
 import { manualDecision, seatLabel } from '@/securedpd/services/vehicles'
 import { raiseIncident } from '@/securedpd/services/incidents'
@@ -23,40 +25,43 @@ import { ago, time } from '@/securedpd/lib/format'
 import { cn } from '@/lib/utils'
 
 type Tab = 'pass' | 'zones' | 'requests' | 'visitors' | 'inbox' | 'me' | 'gate' | 'verify'
-const APP_KEY = 'securedpd-app'
 
-function useAppState() {
-  const [s, set] = React.useState<{ userId: string | null; deviceId: string | null; officer: boolean }>(() => { try { return JSON.parse(localStorage.getItem(APP_KEY) ?? 'null') ?? { userId: null, deviceId: null, officer: false } } catch { return { userId: null, deviceId: null, officer: false } } })
-  const update = (p: Partial<typeof s>) => set((x) => { const n = { ...x, ...p }; localStorage.setItem(APP_KEY, JSON.stringify(n)); return n })
-  return [s, update] as const
-}
+// The phone's binding is read once at load: identity comes from its key, so set the auth hook before the store loads.
+if (typeof window !== 'undefined' && getBinding()) setDeviceAuth(deviceToken)
 
 export default function EmployeeApp() {
   const hydrated = useStore((st) => st.hydrated)
   const db = useStore((st) => st.db)
-  const [app, setApp] = useAppState()
+  const [binding, setB] = React.useState<Binding | null>(() => (typeof window === 'undefined' ? null : getBinding()))
+  const [revoked, setRevoked] = React.useState<string | null>(null)
+  const [officer, setOfficer] = React.useState(false)
   const [tab, setTab] = React.useState<Tab>('pass')
-  const signedIn = useStore((st) => st.signedIn)
-  useBootstrap()
-  React.useEffect(() => { if (hydrated && !signedIn) location.href = '/login?next=/app' }, [hydrated, signedIn])
-  React.useEffect(() => { setAppUser(app.userId) }, [app.userId])
-  React.useEffect(() => { const t = setInterval(() => { const st = useStore.getState(); if (st.signedIn && !document.hidden) st.refresh().catch(() => {}) }, 3000); return () => clearInterval(t) }, [])
-  if (!hydrated || !db) return <Splash />
-  const me = db.employees.find((e) => e.id === app.userId)
-  const device = db.devices.find((d) => d.id === app.deviceId)
-  const bound = me && device && device.status === 'active'
+  React.useEffect(() => {
+    if (!binding) { useStore.setState({ hydrated: true }); return }
+    setDeviceAuth(deviceToken)
+    useStore.getState().bootstrap().catch((e) => { if (e instanceof DeviceRevoked) setRevoked(e.message) })
+    const t = setInterval(() => { if (!document.hidden) useStore.getState().refresh().catch((e) => { if (e instanceof DeviceRevoked) setRevoked(e.message) }) }, 3000)
+    return () => clearInterval(t)
+  }, [binding])
+  // A revoked or replaced phone loses its credential: show the binding screen again.
+  const dev = binding && db ? db.devices.find((d) => d.id === binding.deviceId) : undefined
+  const lostCredential = revoked ?? (dev && dev.status !== 'active' ? `This phone was ${dev.status === 'revoked' ? 'revoked or replaced' : dev.status}` : null)
+  const unbind = async () => { setDeviceAuth(null); await forgetDevice(); useStore.setState({ db: null, version: 0, signedIn: false }); setB(null); setRevoked(null) }
+
+  if (binding && !lostCredential && (!hydrated || !db)) return <Splash />
+  const me = binding && db ? db.employees.find((e) => e.id === binding.userId) : undefined
   const isOfficer = me && ['security_officer', 'security_supervisor', 'cso'].includes(me.role)
 
   return (
     <div className="min-h-screen bg-[radial-gradient(ellipse_at_top,#fff4ec,#f6f5f2)] py-0 sm:py-8">
-      <div className="mx-auto flex h-[100dvh] w-full max-w-[400px] flex-col overflow-hidden bg-background sm:h-[820px] sm:rounded-[44px] sm:border-[10px] sm:border-slate-900 sm:shadow-2xl">
+      <div className="relative mx-auto flex h-[100dvh] w-full max-w-[400px] flex-col overflow-hidden bg-background sm:h-[820px] sm:rounded-[44px] sm:border-[10px] sm:border-slate-900 sm:shadow-2xl">
         <div className="flex items-center justify-between px-5 pt-3 pb-1 text-[11px] font-semibold"><span>{time(nowIso())}</span><span className="h-5 w-24 rounded-full bg-slate-900 max-sm:hidden" /><span>5G · 92%</span></div>
-        {!bound ? <BindScreen onBound={(userId, deviceId) => setApp({ userId, deviceId })} device={device} /> : (
+        {!binding || lostCredential || !me ? <BindScreen revoked={lostCredential} onBound={(b) => { setRevoked(null); setB(b) }} onReset={unbind} /> : (
           <>
             <div className="flex items-center gap-3 px-5 pt-2 pb-3">
               <Avatar name={me.name} hue={me.avatarHue} size={36} />
               <div className="min-w-0 flex-1"><div className="truncate text-sm font-semibold">{me.name}</div><div className="truncate text-xs text-muted-foreground">{me.designation}</div></div>
-              {isOfficer && <button onClick={() => { setApp({ officer: !app.officer }); setTab(app.officer ? 'pass' : 'gate') }} className={cn('rounded-full px-2.5 py-1 text-[11px] font-semibold', app.officer ? 'bg-danger-bg text-danger' : 'bg-muted text-muted-foreground')}>{app.officer ? 'Officer mode' : 'Employee'}</button>}
+              {isOfficer && <button onClick={() => { setOfficer(!officer); setTab(officer ? 'pass' : 'gate') }} className={cn('rounded-full px-2.5 py-1 text-[11px] font-semibold', officer ? 'bg-danger-bg text-danger' : 'bg-muted text-muted-foreground')}>{officer ? 'Officer mode' : 'Officer'}</button>}
             </div>
             <div className="flex-1 overflow-y-auto px-5 pb-4 scrollbar-thin">
               {tab === 'pass' && <PassTab meId={me.id} />}
@@ -64,16 +69,17 @@ export default function EmployeeApp() {
               {tab === 'requests' && <RequestsTab meId={me.id} />}
               {tab === 'visitors' && <VisitorsTab meId={me.id} />}
               {tab === 'inbox' && <InboxTab />}
-              {tab === 'me' && <MeTab meId={me.id} deviceId={device.id} onSignOut={() => setApp({ userId: null, deviceId: null, officer: false })} />}
+              {tab === 'me' && <MeTab meId={me.id} deviceId={binding.deviceId} onSignOut={unbind} />}
               {tab === 'gate' && <GateTab />}
               {tab === 'verify' && <VerifyTab />}
             </div>
             <nav className="grid grid-cols-5 border-t bg-card-solid px-2 pt-2 pb-5">
-              {(app.officer ? [['gate', Car, 'Gate'], ['verify', ScanFace, 'Verify'], ['pass', QrCode, 'Pass'], ['inbox', Bell, 'Inbox'], ['me', UserRound, 'Me']] : [['pass', QrCode, 'Pass'], ['zones', ShieldCheck, 'Zones'], ['visitors', IdCard, 'Visitors'], ['inbox', Bell, 'Inbox'], ['me', UserRound, 'Me']]).map(([id, I, l]) => {
+              {(officer ? [['gate', Car, 'Gate'], ['verify', ScanFace, 'Verify'], ['pass', QrCode, 'Pass'], ['inbox', Bell, 'Inbox'], ['me', UserRound, 'Me']] : [['pass', QrCode, 'Pass'], ['zones', ShieldCheck, 'Zones'], ['visitors', IdCard, 'Visitors'], ['requests', Send, 'Requests'], ['me', UserRound, 'Me']]).map(([id, I, l]) => {
                 const Icon = I as typeof QrCode
                 return <button key={id as string} onClick={() => setTab(id as Tab)} className={cn('flex flex-col items-center gap-0.5 text-[10.5px] font-medium', tab === id ? 'text-primary' : 'text-muted-foreground')}><Icon className="size-5" />{l as string}</button>
               })}
             </nav>
+            <SignInRequests meId={me.id} deviceId={binding.deviceId} />
           </>
         )}
       </div>
@@ -82,43 +88,108 @@ export default function EmployeeApp() {
   )
 }
 
-function BindScreen({ onBound, device }: { onBound: (u: string, d: string) => void; device?: { status: string } }) {
-  const employees = useDB((d) => d.employees.filter((e) => !e.deletedAt && e.status === 'active'))
-  const [who, setWho] = React.useState('emp-011')
+type WebRequest = { id: string; choices: number[]; ip: string; geo: { city: string; country: string }; deviceLabel: string; createdAt: string }
+
+/** Sign-in approvals: web console sign-ins (number matching) and workstation sign-ins, shown over any tab. */
+function SignInRequests({ meId, deviceId }: { meId: string; deviceId: string }) {
+  const [web, setWeb] = React.useState<WebRequest[]>([])
+  const [busy, setBusy] = React.useState(false)
+  const ws = useDB((d) => d.challenges.filter((c) => c.status === 'pending' && c.targetId === meId && Date.now() - new Date(c.createdAt).getTime() < 3 * 60_000))
+  const workstations = useDB((d) => d.workstations)
+  React.useEffect(() => {
+    let stop = false
+    const poll = async () => {
+      try {
+        const r = await apiFetch('/api/v1/device/requests')
+        if (r.ok && !stop) setWeb(await r.json())
+      } catch { /* offline: try again */ }
+    }
+    poll()
+    const t = setInterval(poll, 2500)
+    return () => { stop = true; clearInterval(t) }
+  }, [])
+  const answer = async (id: string, approve: boolean, number: number | null) => {
+    setBusy(true)
+    try {
+      const r = await apiFetch(`/api/v1/device/requests/${id}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ approve, number }) })
+      const body = await r.json()
+      if (!r.ok) throw new Error(body.error)
+      setWeb((w) => w.filter((x) => x.id !== id))
+      if (body.status === 'approved') toast.success('Sign-in approved', { description: 'Recorded with this phone and the requesting IP' })
+      else toast.error(approve ? 'Sign-in refused' : 'Sign-in denied', { description: body.reason })
+    } catch (e) {
+      toast.error('Could not answer', { description: (e as Error).message })
+    } finally {
+      setBusy(false)
+    }
+  }
+  const req = web[0]
+  const ch = ws[0]
+  if (!req && !ch) return null
+  return (
+    <div className="absolute inset-0 z-20 flex items-end bg-black/40 backdrop-blur-[2px]">
+      <div className="w-full rounded-t-3xl bg-background p-5 pb-8 shadow-2xl">
+        <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-muted" />
+        {req ? (
+          <>
+            <div className="flex items-center gap-2 text-sm font-semibold"><ShieldCheck className="size-5 text-primary" />Are you signing in?</div>
+            <p className="mt-1 text-sm text-muted-foreground">{req.deviceLabel} · {req.ip} · {req.geo.city}</p>
+            <p className="mt-4 text-sm font-medium">Tap the number shown on that screen</p>
+            <div className="mt-2 grid grid-cols-3 gap-2">{req.choices.map((n) => <Button key={n} disabled={busy} variant="outline" className="h-14 font-mono text-2xl font-semibold" onClick={() => answer(req.id, true, n)}>{n}</Button>)}</div>
+            <Button variant="ghost" disabled={busy} className="mt-3 w-full text-danger" onClick={() => answer(req.id, false, null)}><X className="size-4" />It wasn&apos;t me — deny</Button>
+          </>
+        ) : (
+          <>
+            <div className="flex items-center gap-2 text-sm font-semibold"><Smartphone className="size-5 text-primary" />Sign in to {workstations.find((w) => w.id === ch.workstationId)?.name ?? 'a workstation'}?</div>
+            <p className="mt-1 text-sm text-muted-foreground">Someone typed your username at this computer.</p>
+            <div className="mt-4 grid grid-cols-2 gap-2">
+              <Button variant="outline" disabled={busy} className="text-danger" onClick={() => { setBusy(true); run(() => denyChallenge(ch.id), { success: 'Sign-in denied' }).finally(() => setBusy(false)) }}><X className="size-4" />Deny</Button>
+              <Button disabled={busy} onClick={() => { setBusy(true); run(() => approveChallenge(ch.id, meId), { success: 'Workstation unlocked', description: `Approved with this phone (${deviceId})` }).finally(() => setBusy(false)) }}><Fingerprint className="size-4" />Approve</Button>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function BindScreen({ onBound, onReset, revoked }: { onBound: (b: Binding) => void; onReset: () => void; revoked: string | null }) {
+  const [email, setEmail] = React.useState('')
   const [code, setCode] = React.useState('')
   const [stage, setStage] = React.useState<'idle' | 'attest' | 'done'>('idle')
-  const bind = () => {
-    setStage('attest')
-    setAppUser(who)
-    setTimeout(async () => {
-      try {
-        const d = await bindDevice(who, 'iPhone 15 Pro', 'iOS 18.2')
-        setStage('done')
-        toast.success('Phone bound', { description: 'Hardware key created · attestation passed · recorded in the audit trail' })
-        setTimeout(() => onBound(who, d.id), 600)
-      } catch (e) {
-        setStage('idle')
-        toast.error('Binding failed', { description: (e as Error).message })
-      }
-    }, 1500)
+  const [error, setError] = React.useState<string | null>(null)
+  const bind = async () => {
+    setStage('attest'); setError(null)
+    try {
+      const d = describeThisDevice()
+      const b = await bindPhone(email.trim(), code, d.model, d.os)
+      setDeviceAuth(deviceToken)
+      setStage('done')
+      toast.success('Phone bound', { description: 'Device key created on this phone · recorded in the audit trail' })
+      setTimeout(() => onBound(b), 500)
+    } catch (e) {
+      setStage('idle'); setCode('')
+      setError((e as Error).message)
+    }
   }
   return (
     <div className="flex flex-1 flex-col px-6 py-6">
       <div className="mx-auto grid size-16 place-items-center rounded-3xl brand-gradient text-white"><Smartphone className="size-8" /></div>
       <h1 className="mt-4 text-center text-xl font-semibold">Set up SecuredPD</h1>
-      <p className="mt-1 text-center text-sm text-muted-foreground">This phone becomes your security credential for gates, doors and computers.</p>
-      {device && device.status !== 'active' && <div className="mt-3 rounded-xl bg-danger-bg p-3 text-center text-sm text-danger">This phone was {device.status}. Bind it again with a new code.</div>}
+      <p className="mt-1 text-center text-sm text-muted-foreground">This phone becomes your security credential for the console, gates, doors and computers.</p>
+      {revoked && <div className="mt-3 rounded-xl bg-danger-bg p-3 text-center text-sm text-danger">{revoked}. Bind it again with a new code.<button className="mt-1 block w-full text-xs underline" onClick={onReset}>Clear this phone</button></div>}
       {stage === 'idle' ? (
-        <div className="mt-6 space-y-4">
-          <div className="space-y-1.5"><label className="text-sm font-medium">Who are you? (demo)</label><Select value={who} onValueChange={setWho}><SelectTrigger className="w-full"><SelectValue /></SelectTrigger><SelectContent className="max-h-72">{employees.map((e) => <SelectItem key={e.id} value={e.id}>{e.name} · {e.empId}</SelectItem>)}</SelectContent></Select></div>
-          <div className="space-y-1.5"><label className="text-sm font-medium">One-time binding code</label><InputOTP maxLength={6} value={code} onChange={setCode}><InputOTPGroup className="w-full justify-between">{Array.from({ length: 6 }, (_, i) => <InputOTPSlot key={i} index={i} className="size-11 text-lg" />)}</InputOTPGroup></InputOTP><p className="text-xs text-muted-foreground">From your administrator (People › Issue binding code). Any 6 digits work in the demo.</p></div>
-          <Button className="h-11 w-full" disabled={code.length !== 6} onClick={bind}><Fingerprint className="size-4" />Bind this phone</Button>
-        </div>
+        <form className="mt-6 space-y-4" onSubmit={(e) => { e.preventDefault(); if (code.length === 6 && email.trim()) bind() }}>
+          <div className="space-y-1.5"><label htmlFor="bind-email" className="text-sm font-medium">Work email</label><Input id="bind-email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@hqcampus.in" /></div>
+          <div className="space-y-1.5"><label className="text-sm font-medium">One-time binding code</label><InputOTP maxLength={6} value={code} onChange={setCode}><InputOTPGroup className="w-full justify-between">{Array.from({ length: 6 }, (_, i) => <InputOTPSlot key={i} index={i} className="size-11 rounded-lg border text-lg" />)}</InputOTPGroup></InputOTP><p className="text-xs text-muted-foreground">An administrator issues it from your profile (People → you → Devices). It works once, for 15 minutes.</p></div>
+          {error && <div className="rounded-xl bg-danger-bg p-3 text-sm text-danger">{error}</div>}
+          <Button type="submit" className="h-11 w-full" disabled={code.length !== 6 || !email.trim()}><Fingerprint className="size-4" />Bind this phone</Button>
+        </form>
       ) : (
         <div className="mt-10 flex flex-col items-center gap-3 text-center">
           {stage === 'attest' ? <Loader2 className="size-8 animate-spin text-primary" /> : <Check className="size-8 text-ok" />}
-          <div className="font-semibold">{stage === 'attest' ? 'Creating hardware key & checking device integrity…' : 'Phone bound'}</div>
-          <div className="text-xs text-muted-foreground">Secure Enclave key · App Attest · MDM compliance</div>
+          <div className="font-semibold">{stage === 'attest' ? 'Creating this phone’s key and checking the code…' : 'Phone bound'}</div>
+          <div className="text-xs text-muted-foreground">Private key stays on this phone · only its public half is sent</div>
         </div>
       )}
     </div>
@@ -203,7 +274,7 @@ function MeTab({ meId, deviceId, onSignOut }: { meId: string; deviceId: string; 
       <div className="rounded-2xl border p-4 text-sm"><div className="font-semibold">My identity</div><div className="mt-1 text-muted-foreground">{me.empId} · biometrics {me.biometricStatus}</div></div>
       <Button variant="outline" className="w-full justify-between" onClick={() => toast('Biometric unlock enabled', { description: 'Face ID required to show the pass' })}><span className="flex items-center gap-2"><KeyRound className="size-4" />App lock: Face ID</span><ChevronRight className="size-4" /></Button>
       <Button variant="outline" className="w-full justify-between text-danger" onClick={async () => { const r = await askReason({ title: 'Report this phone lost?', description: 'It stops working as a credential immediately.', confirmText: 'Report lost', destructive: true, reasonLabel: 'What happened?' }); if (r) { await run(() => markDeviceLost(deviceId, r), { success: 'Phone reported lost' }); onSignOut() } }}><span className="flex items-center gap-2"><AlertOctagon className="size-4" />Report phone lost</span><ChevronRight className="size-4" /></Button>
-      <Button variant="ghost" className="w-full" onClick={() => { recordAudit({ action: 'APP_SIGN_OUT', entity: { type: 'device', id: deviceId, label: dev.model } }); onSignOut() }}><LogOut className="size-4" />Unbind & sign out (demo)</Button>
+      <Button variant="ghost" className="w-full" onClick={() => { recordAudit({ action: 'APP_SIGN_OUT', entity: { type: 'device', id: deviceId, label: dev.model } }); onSignOut() }}><LogOut className="size-4" />Unbind this phone</Button>
     </div>
   )
 }

@@ -415,6 +415,8 @@ export interface Workstation extends Base {
 
 export interface Challenge extends Base {
   workstationId: ID
+  /** Who the workstation asked for (typed username); only that person's phone may answer. */
+  targetId?: ID | null
   personId: ID | null
   status: 'pending' | 'approved' | 'denied' | 'expired'
   approvedAt: string | null

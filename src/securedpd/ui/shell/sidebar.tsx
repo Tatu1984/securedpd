@@ -128,6 +128,7 @@ export function Sidebar() {
           </DropdownMenuLabel>
           <DropdownMenuSeparator />
           <DropdownMenuItem onSelect={() => router.push('/profile')} className="gap-2.5 rounded-lg"><UserRound className="size-4 opacity-70" />My profile & sessions</DropdownMenuItem>
+          {personas.length > 0 && (
           <DropdownMenuSub>
             <DropdownMenuSubTrigger className="gap-2.5 rounded-lg"><Repeat className="size-4 opacity-70" />Switch persona</DropdownMenuSubTrigger>
             <DropdownMenuSubContent className="w-72 rounded-xl p-1.5">
@@ -139,6 +140,7 @@ export function Sidebar() {
               ))}
             </DropdownMenuSubContent>
           </DropdownMenuSub>
+          )}
           <DropdownMenuItem
             className="gap-2.5 rounded-lg"
             onSelect={async () => {

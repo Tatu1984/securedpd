@@ -64,10 +64,18 @@ export function ensureDeviceCookie(req: NextRequest, res: NextResponse) {
   return id
 }
 
-export function contextFor(req: NextRequest, personaId: string, devId: string | null): RequestContext {
+/** Request context for an action. A phone's identity comes only from its verified device token (`app`). */
+export function contextFor(req: NextRequest, personaId: string, devId: string | null, app?: { userId: string; deviceId: string } | null): RequestContext {
   const ip = clientIp(req)
-  const appUser = req.headers.get('x-spd-app-user')
-  return { personaId, ip, geo: geoFor(ip), deviceLabel: deviceLabel(req.headers.get('user-agent') ?? ''), deviceId: devId ?? 'dev-web-unknown', appUserId: appUser || null }
+  return { personaId, ip, geo: geoFor(ip), deviceLabel: deviceLabel(req.headers.get('user-agent') ?? ''), deviceId: app?.deviceId ?? devId ?? 'dev-web-unknown', appUserId: app?.userId ?? null, appDeviceId: app?.deviceId ?? null }
+}
+
+/** Demo persona sign-in (no proof of identity) is for demos only. Off in production unless SPD_DEMO_LOGIN=on. */
+export function demoLoginEnabled() {
+  const v = (process.env.SPD_DEMO_LOGIN ?? '').toLowerCase()
+  if (v === 'on' || v === 'true' || v === '1') return true
+  if (v === 'off' || v === 'false' || v === '0') return false
+  return process.env.NODE_ENV !== 'production'
 }
 
 export function errorResponse(e: unknown) {
