@@ -141,7 +141,7 @@ export function startSimulation() {
     poll = setInterval(() => {
       const s = useStore.getState()
       if (s.signedIn && s.db && !document.hidden) s.refresh().catch(() => {})
-    }, 3000)
+    }, 20_000) // safety net; changes arrive live over the stream
   }
 }
 export function stopSimulation() {

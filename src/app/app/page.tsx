@@ -40,7 +40,7 @@ export default function EmployeeApp() {
     if (!binding) { useStore.setState({ hydrated: true }); return }
     setDeviceAuth(deviceToken)
     useStore.getState().bootstrap().catch((e) => { if (e instanceof DeviceRevoked) setRevoked(e.message) })
-    const t = setInterval(() => { if (!document.hidden) useStore.getState().refresh().catch((e) => { if (e instanceof DeviceRevoked) setRevoked(e.message) }) }, 3000)
+    const t = setInterval(() => { if (!document.hidden) useStore.getState().refresh().catch((e) => { if (e instanceof DeviceRevoked) setRevoked(e.message) }) }, 20_000)
     return () => clearInterval(t)
   }, [binding])
   // A revoked or replaced phone loses its credential: show the binding screen again.

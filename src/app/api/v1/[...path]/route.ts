@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server'
-import { execute, stateSince, readState, reseed, personaOf } from '@/securedpd/server/engine'
+import { execute, stateSince, readState, reseed, personaOf, changes } from '@/securedpd/server/engine'
 import { attemptAuditTamper } from '@/securedpd/server/db'
 import { signSession, readSession, setSessionCookie, clearSessionCookie, contextFor, ensureDeviceCookie, deviceId, errorResponse, demoLoginEnabled, simulationEnabled, clientIp, geoFor, deviceLabel } from '@/securedpd/server/http'
 import { readDeviceToken, storeBindingCode, checkBindingCode, storeDeviceKey, issueNonce, openDeviceSession, AuthError } from '@/securedpd/server/device-auth'
@@ -66,8 +66,8 @@ async function viewerOf(pid: string, device: boolean): Promise<Viewer> {
 const visible = (payload: StatePayload, v: Viewer) => readState((d: DBState) => filterPayload(payload, d, v))
 
 /** A bound phone: its token must be valid AND the phone and its owner still active (revocation is immediate). */
-async function requireDevice(req: NextRequest) {
-  const t = await readDeviceToken(req)
+async function requireDevice(req: NextRequest, allowQuery = false) {
+  const t = await readDeviceToken(req, allowQuery)
   if (!t) return null
   const ok = await readState((d) => {
     const dev = d.devices.find((x) => x.id === t.deviceId)
@@ -79,8 +79,8 @@ async function requireDevice(req: NextRequest) {
 }
 
 /** Either a console session or a bound phone. */
-async function requireCaller(req: NextRequest, opts: { allowBlocked?: boolean } = {}) {
-  const dev = await requireDevice(req)
+async function requireCaller(req: NextRequest, opts: { allowBlocked?: boolean; tokenInQuery?: boolean } = {}) {
+  const dev = await requireDevice(req, opts.tokenInQuery)
   if (dev) return { kind: 'device' as const, ...dev, pid: `emp:${dev.userId}` }
   const s = await requireSession(req, opts)
   return { kind: 'console' as const, ...s }
@@ -126,6 +126,7 @@ export async function GET(req: NextRequest, { params }: Ctx) {
       const since = Number(req.nextUrl.searchParams.get('since') ?? 0)
       return NextResponse.json(await visible(await stateSince(since), await viewerOf(c.pid, c.kind === 'device')))
     }
+    if (path === 'stream') return liveStream(req)
     if (path === 'device/requests') {
       const t = await requireDevice(req)
       if (!t) throw fail('Phone not signed in', 'auth')
@@ -262,4 +263,44 @@ export async function POST(req: NextRequest, { params }: Ctx) {
   } catch (e) {
     return errorResponse(e)
   }
+}
+
+/**
+ * Live updates (server-sent events): each change is pushed to the caller, filtered to what they may see.
+ * The session is re-checked every minute; an ended session or revoked phone closes the stream.
+ */
+async function liveStream(req: NextRequest) {
+  const c = await requireCaller(req, { tokenInQuery: true })
+  const viewer = await viewerOf(c.pid, c.kind === 'device')
+  let since = Math.max(0, Number(req.nextUrl.searchParams.get('since') ?? 0) || 0)
+  const enc = new TextEncoder()
+  let closed = false
+  let busy: Promise<void> = Promise.resolve()
+  let cleanup = () => {}
+  const stream = new ReadableStream({
+    start(controller) {
+      const send = (event: string, data: unknown) => { if (!closed) controller.enqueue(enc.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)) }
+      const close = () => { if (closed) return; closed = true; cleanup(); try { controller.close() } catch { /* already closed */ } }
+      const push = () => {
+        busy = busy.then(async () => {
+          if (closed) return
+          const p = await stateSince(since)
+          if (p.version === since && !p.full) return
+          since = p.version
+          send('state', await visible(p, viewer))
+        }).catch(() => close())
+      }
+      const check = setInterval(async () => {
+        try { if (c.kind === 'device') await requireDevice(req, true); else await requireSession(req) } catch (e) { send('ended', { error: (e as Error).message, kind: (e as { kind?: string }).kind }); close() }
+      }, 60_000)
+      const beat = setInterval(() => { if (!closed) controller.enqueue(enc.encode(': keep-alive\n\n')) }, 25_000)
+      changes.on('version', push)
+      cleanup = () => { changes.off('version', push); clearInterval(check); clearInterval(beat) }
+      req.signal.addEventListener('abort', close)
+      send('hello', { version: since })
+      push()
+    },
+    cancel() { closed = true; cleanup() },
+  })
+  return new Response(stream, { headers: { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache, no-transform', connection: 'keep-alive', 'x-accel-buffering': 'no' } })
 }

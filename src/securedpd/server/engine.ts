@@ -1,3 +1,4 @@
+import { EventEmitter } from 'events'
 import { useStore, setRequestContext, type RequestContext, type DeltaRow, type StatePayload } from '../data/store'
 import { getAction } from '../data/action'
 import { ValidationError, PermissionError } from '../data/errors'
@@ -26,6 +27,14 @@ declare global {
   var __spdMem: Mem | undefined
 }
 const mem: Mem = (global.__spdMem ??= { loaded: null, version: 0, tombstones: [], queue: Promise.resolve() })
+
+declare global {
+  // eslint-disable-next-line no-var
+  var __spdBus: EventEmitter | undefined
+}
+/** Announces each new state version, so live streams can push the change at once. */
+export const changes: EventEmitter = (global.__spdBus ??= Object.assign(new EventEmitter(), {}).setMaxListeners(2000))
+const announce = (v: number) => changes.emit('version', v)
 
 /** Serialise all state access: one action at a time against the authoritative state. */
 function serial<T>(fn: () => Promise<T>): Promise<T> {
@@ -102,6 +111,7 @@ async function upgrade() {
   await persist(delta.rows, delta.removed, delta.audit, newVer)
   useStore.setState({ db: after })
   mem.version = newVer
+  announce(newVer)
   console.log(`[securedpd] upgraded data (v${newVer}): ${notes.join('; ')}`)
 }
 
@@ -216,6 +226,7 @@ export async function execute(name: string, args: unknown[], ctx: RequestContext
       try {
         await persist(delta.rows, delta.removed, delta.audit, newVer)
         mem.version = newVer
+        announce(newVer)
       } catch (e) {
         useStore.setState({ db: before })
         mem.loaded = null // reload from the database on next request

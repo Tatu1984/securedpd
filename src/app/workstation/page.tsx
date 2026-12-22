@@ -31,7 +31,7 @@ function Sim() {
   const signedIn = useStore((s) => s.signedIn)
   useBootstrap()
   React.useEffect(() => { if (hydrated && !signedIn) location.href = '/login?next=/workstation' }, [hydrated, signedIn])
-  React.useEffect(() => { const t = setInterval(() => { const s = useStore.getState(); if (s.signedIn && !document.hidden) s.refresh().catch(() => {}) }, 2000); return () => clearInterval(t) }, [])
+  React.useEffect(() => { const t = setInterval(() => { const s = useStore.getState(); if (s.signedIn && !document.hidden) s.refresh().catch(() => {}) }, 20_000); return () => clearInterval(t) }, [])
   // When the phone approves, the workstation unlocks (its status turns in_use); say so once.
   const approvedCh = useStore((st) => (chId ? st.db?.challenges.find((c) => c.id === chId && c.status === 'approved') : undefined))
   const announced = React.useRef<string | null>(null)

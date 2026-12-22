@@ -82,11 +82,13 @@ export async function openDeviceSession(deviceId: string, nonce: string, signatu
   return { token, userId: key.userId, expiresAt: new Date(Date.now() + TOKEN_TTL * 1000).toISOString() }
 }
 
-export async function readDeviceToken(req: NextRequest): Promise<{ deviceId: string; userId: string } | null> {
+/** The phone's token from the Authorization header, or (for the live stream only, which EventSource opens) `?token=`. */
+export async function readDeviceToken(req: NextRequest, allowQuery = false): Promise<{ deviceId: string; userId: string } | null> {
   const h = req.headers.get('authorization')
-  if (!h?.startsWith('Bearer ')) return null
+  const raw = h?.startsWith('Bearer ') ? h.slice(7) : allowQuery ? req.nextUrl.searchParams.get('token') : null
+  if (!raw || raw.startsWith('spd_live_')) return null
   try {
-    const { payload } = await jwtVerify(h.slice(7), secret())
+    const { payload } = await jwtVerify(raw, secret())
     if (payload.typ !== 'device') return null
     return { deviceId: String(payload.did), userId: String(payload.uid) }
   } catch {

@@ -1,10 +1,27 @@
 // @vitest-environment node
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { NextRequest } from 'next/server'
 import { proxy } from '@/proxy'
 import { signToken } from '@/lib/auth/jwt'
 
 const BASE = 'https://sparking.example.com'
+
+describe('proxy: legacy SParking API', () => {
+  beforeAll(() => { delete process.env.SPD_LEGACY_API })
+  afterAll(() => { process.env.SPD_LEGACY_API = 'on' })
+  it('is closed by default', async () => {
+    const res = await proxy(new NextRequest(BASE + '/api/auth/register', { method: 'POST' }))
+    expect(res.status).toBe(404)
+  })
+  it('leaves the SecuredPD API alone', async () => {
+    const res = await proxy(new NextRequest(BASE + '/api/v1/health'))
+    expect(res.status).not.toBe(404)
+  })
+})
+
+// The remaining tests cover the legacy endpoints' behaviour when they are re-enabled.
+beforeAll(() => { process.env.SPD_LEGACY_API = 'on' })
+afterAll(() => { delete process.env.SPD_LEGACY_API })
 const call = (path: string, method = 'GET', base = BASE) => proxy(new NextRequest(base + path, { method }))
 
 describe('proxy: read-only data behind public pages', () => {

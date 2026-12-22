@@ -8,7 +8,7 @@ import type { AuditChange, AuditRecord, CollectionName, Collections, DBState, No
 import { hashRecord } from './hash'
 import { DeviceRevoked } from './device-key'
 import { ValidationError, PermissionError } from './errors'
-import { setDeltaHandler, setAuthLostHandler, callAction, apiFetch, inDeviceMode } from './action'
+import { setDeltaHandler, setAuthLostHandler, callAction, apiFetch, inDeviceMode, deviceTokenNow } from './action'
 
 export { ValidationError, PermissionError }
 
@@ -89,6 +89,7 @@ export const useStore = create<Store>()((set, get) => ({
     if (get().ipBlocked) set({ ipBlocked: null })
     if (!r.ok) return
     applyState((await r.json()) as StatePayload)
+    startLive().catch(() => {})
   },
   resetDemo: async () => {
     const r = await fetch('/api/v1/admin/reset', { method: 'POST' })
@@ -112,6 +113,7 @@ export const useStore = create<Store>()((set, get) => ({
     return me.persona as Persona
   },
   signOut: async () => {
+    stopLive()
     await fetch('/api/v1/auth/logout', { method: 'POST' }).catch(() => {})
     set({ signedIn: false, me: null, db: null, version: 0 })
   },
@@ -123,6 +125,7 @@ export const useStore = create<Store>()((set, get) => ({
 
 function handleAuthLost() {
   if (!useStore.getState().signedIn || inDeviceMode()) return
+  stopLive()
   useStore.setState({ signedIn: false, db: null, version: 0 })
   if (isBrowser && !location.pathname.startsWith('/login') && !location.pathname.startsWith('/pass')) {
     location.href = '/login?ended=1'
@@ -159,6 +162,41 @@ export function applyState(p: StatePayload) {
     if (add.length) next.audit = [...next.audit, ...add].sort((a, b) => a.seq - b.seq)
   }
   useStore.setState({ db: next, version: Math.max(s.version, p.version) })
+}
+
+// ---------- live updates (server-sent events) ----------
+let live: EventSource | null = null
+let liveRetry: ReturnType<typeof setTimeout> | null = null
+let liveRenew: ReturnType<typeof setTimeout> | null = null
+export function stopLive() {
+  live?.close()
+  live = null
+  if (liveRetry) clearTimeout(liveRetry)
+  if (liveRenew) clearTimeout(liveRenew)
+  liveRetry = liveRenew = null
+}
+/** Opens the live stream; changes arrive as they happen. Reconnects on errors; polling remains as a fallback. */
+export async function startLive() {
+  if (!isBrowser || live || typeof EventSource === 'undefined') return
+  const s = useStore.getState()
+  if (!s.signedIn || !s.db || s.ipBlocked) return
+  let token: string | null = null
+  try { token = await deviceTokenNow() } catch { return }
+  const es = new EventSource(`/api/v1/stream?since=${useStore.getState().version}${token ? `&token=${encodeURIComponent(token)}` : ''}`)
+  live = es
+  es.addEventListener('state', (e) => applyState(JSON.parse((e as MessageEvent).data) as StatePayload))
+  es.addEventListener('ended', () => {
+    stopLive()
+    // A phone's stream token is short-lived: reconnect with a fresh one. A console session that ended signs out.
+    if (inDeviceMode()) liveRetry = setTimeout(() => { startLive().catch(() => {}) }, 1000)
+    else handleAuthLost()
+  })
+  es.onerror = () => {
+    stopLive()
+    liveRetry = setTimeout(() => { startLive().catch(() => {}) }, 5000)
+  }
+  // Phones renew their stream before the token in its URL expires.
+  if (token) liveRenew = setTimeout(() => { stopLive(); startLive().catch(() => {}) }, 8 * 60_000)
 }
 
 if (isBrowser) {

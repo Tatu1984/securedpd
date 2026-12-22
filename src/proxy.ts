@@ -134,9 +134,19 @@ const CSRF_EXEMPT_ROUTES = [
 ]
 
 
+/** The old SParking API (Prisma, its own auth) is not used by SecuredPD. Off unless SPD_LEGACY_API=on. */
+export function legacyApiEnabled() {
+  return ['on', 'true', '1'].includes((process.env.SPD_LEGACY_API ?? '').toLowerCase())
+}
+
 export async function proxy(request: NextRequest) {
   const { pathname, searchParams } = request.nextUrl
   const method = request.method
+
+  // SecuredPD serves /api/v1 only; the legacy SParking endpoints answer 404 unless explicitly re-enabled.
+  if (pathname.startsWith('/api/') && !pathname.startsWith('/api/v1/') && pathname !== '/api/v1' && !legacyApiEnabled()) {
+    return NextResponse.json({ error: 'Not found' }, { status: 404 })
+  }
 
   // Handle CORS preflight requests
   if (method === 'OPTIONS') {

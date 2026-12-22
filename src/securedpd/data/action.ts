@@ -23,6 +23,10 @@ export function setDeviceAuth(fn: (() => Promise<string>) | null) {
 export function inDeviceMode() {
   return !!deviceAuth
 }
+/** The phone's current token (for the live stream URL), or null on the console. */
+export async function deviceTokenNow() {
+  return deviceAuth ? deviceAuth() : null
+}
 /** fetch for the API: adds the phone's token when running as the employee app. */
 export async function apiFetch(url: string, init: RequestInit = {}) {
   const headers = new Headers(init.headers)
