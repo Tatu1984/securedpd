@@ -5,6 +5,7 @@ import type {
   ApiKey, BreakGlass, RestoreRequest,
 } from './types'
 import { hashRecord } from './hash'
+import { installCampusPlans } from './floorplans'
 
 export function mulberry32(seed: number) {
   let a = seed
@@ -372,7 +373,7 @@ export function buildSeed(now = Date.now()): { db: DBState; personas: Persona[] 
     if (e.status !== 'active' || k % 7 === 6) return
     const z = zones[int(3, 27)]
     const zone = z.classification === 'private' ? zones[3] : z
-    presence.push({ ...base(`pr-${e.id}`, int(1, 120) * M), personId: e.id, visitId: null, zoneId: zone.id, at: ago(int(1, 120) * M), confidence: pick(['confirmed', 'confirmed', 'detected', 'estimated']), source: pick(['Access point', 'Face camera', 'BLE beacon', 'Wi-Fi']) })
+    presence.push({ ...base(`pr-${e.id}`, int(1, 120) * M), personId: e.id, visitId: null, zoneId: zone.id, at: ago(int(1, 120) * M), ...pick([{ confidence: 'confirmed', source: 'Access point' }, { confidence: 'confirmed', source: 'Face camera' }, { confidence: 'detected', source: 'Face camera' }, { confidence: 'detected', source: 'BLE beacon' }, { confidence: 'estimated', source: 'Wi-Fi' }] as const) })
   })
   visits.filter((v) => v.status === 'checked_in').forEach((v, k) => presence.push({ ...base(`pr-v-${v.id}`, 20 * M), personId: null, visitId: v.id, zoneId: v.zoneIds[1] ?? v.zoneIds[0], at: ago(int(2, 60) * M), confidence: 'detected', source: 'Face camera' }))
 
@@ -508,10 +509,13 @@ export function buildSeed(now = Date.now()): { db: DBState; personas: Persona[] 
     },
   }
 
+  // ---------- floor plans: every zone, door, camera and person gets a place on a drawing ----------
+  const placed = installCampusPlans({ zones, accessPoints, cameras, presence }, ago(600 * D), r)
+
   const db: DBState = {
-    version: 1, employees, departments, devices, sessions, logins, vehicles, vehicleSessions, parkingAreas, zones, accessPoints, rules, schedules, holidays, accessRequests,
-    cameras, clips, incidents, visitors, visits, presence, emergencies, workstations, challenges, notifications, restoreRequests, risks, ipRules, breakGlass, reportRuns, reportSchedules, apiKeys,
-    audit: [], settings,
+    version: 1, employees, departments, devices, sessions, logins, vehicles, vehicleSessions, parkingAreas, zones: placed.zones, accessPoints: placed.accessPoints, rules, schedules, holidays, accessRequests,
+    cameras: placed.cameras, clips, incidents, visitors, visits, presence: placed.presence, emergencies, workstations, challenges, notifications, restoreRequests, risks, ipRules, breakGlass, reportRuns, reportSchedules, apiKeys,
+    floorPlans: placed.floorPlans, audit: [], settings,
   }
 
   // ---------- seed audit history ----------

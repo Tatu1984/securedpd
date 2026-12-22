@@ -188,6 +188,8 @@ export interface Zone extends Base {
   escortRequired: boolean
   status: 'active' | 'locked_down' | 'disabled'
   description: string
+  /** Outline on its floor plan, in metres from the plan's top-left corner. Null until placed. */
+  shape?: Pt[] | null
 }
 
 export interface AccessPoint extends Base {
@@ -199,6 +201,8 @@ export interface AccessPoint extends Base {
   status: 'online' | 'offline' | 'forced_open' | 'held_open'
   mode: 'normal' | 'locked' | 'unlocked'
   cameraId: ID | null
+  /** Position on the floor plan (metres). */
+  pos?: Pt | null
 }
 
 export interface AccessRule extends Base {
@@ -258,6 +262,9 @@ export interface Camera extends Base {
   recording: boolean
   uptime: number
   lastFrameAt: string
+  /** Position on the floor plan (metres) and the direction it faces (degrees, 0 = east, clockwise). */
+  pos?: Pt | null
+  heading?: number | null
 }
 
 export interface Clip extends Base {
@@ -343,6 +350,39 @@ export interface Presence extends Base {
   at: string
   confidence: 'confirmed' | 'detected' | 'estimated'
   source: string
+  /** Position on the zone's floor plan (metres) and how far off it may be (metres). */
+  x?: number
+  y?: number
+  accuracy?: number
+}
+
+/** A point in floor-plan metres: [x, y], origin at the plan's top-left. */
+export type Pt = [number, number]
+
+export type PlanFeatureKind = 'corridor' | 'lift' | 'stairs' | 'washroom' | 'room' | 'entrance' | 'road' | 'green' | 'parking' | 'building' | 'void'
+
+/** Something drawn on a plan that is not an access-controlled zone: corridors, lift cores, stairs, unzoned rooms, roads. */
+export interface PlanFeature {
+  id: string
+  kind: PlanFeatureKind
+  points: Pt[]
+  label?: string
+}
+
+/** The drawing of one floor of one building. Zones on the same building + floor are drawn on it. */
+export interface FloorPlan extends Base {
+  facility: string
+  building: string
+  floor: string
+  label: string
+  /** Size of the drawing in metres. */
+  width: number
+  height: number
+  /** The building's outer wall. */
+  outline: Pt[]
+  features: PlanFeature[]
+  /** The client's own drawing (image data URL), placed in plan metres, traced over in the editor. */
+  backdrop: { src: string; name: string; x: number; y: number; w: number; h: number; opacity: number } | null
 }
 
 export interface Emergency extends Base {
@@ -545,6 +585,7 @@ export type CollectionName =
   | 'reportRuns'
   | 'reportSchedules'
   | 'apiKeys'
+  | 'floorPlans'
 
 export interface Collections {
   employees: Employee[]
@@ -578,6 +619,7 @@ export interface Collections {
   reportRuns: ReportRun[]
   reportSchedules: ReportSchedule[]
   apiKeys: ApiKey[]
+  floorPlans: FloorPlan[]
 }
 
 export interface DBState extends Collections {

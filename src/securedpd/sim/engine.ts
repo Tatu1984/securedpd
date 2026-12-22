@@ -2,6 +2,7 @@ import { db, insert, notify, nowIso, patch, uid, useStore } from '../data/store'
 import { action } from '../data/action'
 import type { LoginEvent, Occupant, RiskDetection } from '../data/types'
 import { GEO } from '../data/seed'
+import { drift, placeInZone } from '../data/floorplans'
 import { recordGateRead } from '../services/vehicles'
 import { raiseIncident, newClip } from '../services/incidents'
 import { reportVisitorViolation } from '../services/ops'
@@ -77,13 +78,35 @@ export const simulateLogin = action('sim.login', function simulateLogin(kind: 'n
   return e
 })
 
+const SIGHTINGS = [
+  { confidence: 'confirmed', source: 'Access point' },
+  { confidence: 'confirmed', source: 'Face camera' },
+  { confidence: 'detected', source: 'Face camera' },
+  { confidence: 'detected', source: 'BLE beacon' },
+  { confidence: 'estimated', source: 'Wi-Fi' },
+] as const
+
 export const simulatePresenceTick = action('sim.presence', function simulatePresenceTick() {
   const d = db()
-  const zones = d.zones.filter((z) => z.classification !== 'private' && !z.deletedAt)
+  const zones = d.zones.filter((z) => z.classification !== 'private' && !z.deletedAt && z.shape?.length)
   const list = d.presence.filter((p) => p.personId)
-  if (!list.length) return
+  if (!list.length || !zones.length) return
+  // One person walks to another room, usually in the same building.
   const p = pick(list)
-  patch('presence', p.id, { zoneId: pick(zones).id, at: nowIso(), confidence: pick(['confirmed', 'detected', 'estimated'] as const), source: pick(['Access point', 'Face camera', 'BLE beacon', 'Wi-Fi']) }, { type: 'presence', silent: true })
+  const cur = d.zones.find((z) => z.id === p.zoneId)
+  const same = zones.filter((z) => z.building === cur?.building && z.id !== cur?.id)
+  const to = Math.random() < 0.7 && same.length ? pick(same) : pick(zones)
+  const s = pick([...SIGHTINGS])
+  patch('presence', p.id, { zoneId: to.id, at: nowIso(), confidence: s.confidence, source: s.source, ...placeInZone(to, s.confidence, s.source, d.accessPoints) }, { type: 'presence', silent: true })
+  // A few people seen by cameras move around inside their room.
+  for (let k = 0; k < 8; k++) {
+    const q = pick(list)
+    if (q.id === p.id || q.x === undefined || q.y === undefined || q.confidence === 'estimated') continue
+    const z = d.zones.find((x) => x.id === q.zoneId)
+    if (!z?.shape?.length) continue
+    const [x, y] = drift(z, [q.x, q.y])
+    patch('presence', q.id, { x, y, at: nowIso() }, { type: 'presence', silent: true })
+  }
 })
 
 let tick = 0

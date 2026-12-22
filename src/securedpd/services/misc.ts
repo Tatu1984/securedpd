@@ -2,6 +2,7 @@ import { action } from '../data/action'
 import { db, getActor, getRequestContext, insert, nowIso, patch, recordAudit, uid, ValidationError, PermissionError, type AuditInput } from '../data/store'
 import type { Geo, Workstation } from '../data/types'
 import { evaluateAccess } from './access'
+import { stepInside } from '../data/geometry'
 
 // UI events the browser may log (exports, sensitive views, app events). Anything else is refused.
 const CLIENT_LOGGABLE = /^(EXPORT|VIEW_SENSITIVE|IP_BLOCKED|SSO_APP_(CONNECTED|DISCONNECTED)|REPORT_SENT|APP_SIGN_OUT|FACE_VERIFY_(MATCH|NO_MATCH|MANUAL_REVIEW))$/
@@ -33,10 +34,13 @@ export const tapAccess = action('access.tap', function tapAccess(personId: strin
   recordAudit({ action: ap2.allow ? 'ACCESS_GRANTED' : 'ACCESS_DENIED', entity: { type: 'access_point', id: ap.id, label: ap.name }, reason: ap2.reason, result: ap2.allow ? 'success' : 'denied' })
   if (ap2.allow) {
     const p = d.presence.find((x) => x.personId === personId)
-    if (p) patch('presence', p.id, { zoneId: ap.zoneId, at: nowIso(), confidence: 'confirmed', source: 'Access point' }, { type: 'presence', silent: true })
+    // Just inside the door that was tapped: the most exact position the system ever has.
+    const spot = ap.pos && z?.shape?.length ? stepInside(ap.pos, z.shape, 1.2) : null
+    const pos = spot ? { x: spot[0], y: spot[1], accuracy: 0.8 } : { x: undefined, y: undefined, accuracy: undefined }
+    if (p) patch('presence', p.id, { zoneId: ap.zoneId, at: nowIso(), confidence: 'confirmed', source: 'Access point', ...pos }, { type: 'presence', silent: true })
     else {
       const now = nowIso()
-      insert('presence', { id: uid('pr'), createdAt: now, updatedAt: now, personId, visitId: null, zoneId: ap.zoneId, at: now, confidence: 'confirmed', source: 'Access point' }, { type: 'presence', label: `Entered ${z?.name}`, action: 'PRESENCE' })
+      insert('presence', { id: uid('pr'), createdAt: now, updatedAt: now, personId, visitId: null, zoneId: ap.zoneId, at: now, confidence: 'confirmed', source: 'Access point', ...pos }, { type: 'presence', label: `Entered ${z?.name}`, action: 'PRESENCE' })
     }
   }
   return { allow: ap2.allow, reason: ap2.reason, zone: z?.name ?? '' }

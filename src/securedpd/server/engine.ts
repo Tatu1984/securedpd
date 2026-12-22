@@ -3,6 +3,7 @@ import { getAction } from '../data/action'
 import { ValidationError, PermissionError } from '../data/errors'
 import type { AuditRecord, DBState, Persona, Role } from '../data/types'
 import { buildSeed } from '../data/seed'
+import { installCampusPlans } from '../data/floorplans'
 import { ensureSchema, loadAll, seedAll, persist, COLLECTIONS, type Loaded } from './db'
 // Register every action (side-effect imports).
 import '../services/people'
@@ -12,6 +13,7 @@ import '../services/incidents'
 import '../services/ops'
 import '../services/audit-admin'
 import '../services/misc'
+import '../services/floorplans'
 import '../sim/engine'
 
 type Mem = { loaded: Loaded | null; version: number; tombstones: { collection: string; id: string; ver: number }[]; queue: Promise<unknown> }
@@ -43,6 +45,22 @@ async function ensureLoaded() {
   mem.version = l!.version
   mem.tombstones = []
   useStore.setState({ db: l!.db, personas: l!.personas, hydrated: true })
+  await upgrade()
+}
+
+/** One-time data upgrades for databases seeded by an older build. */
+async function upgrade() {
+  const before = snapshot()
+  if (before.floorPlans.length) return
+  // Floor plans arrived after the first seed: draw the campus and place zones, doors, cameras and people on it.
+  const placed = installCampusPlans(before, new Date().toISOString())
+  const after = { ...before, ...placed }
+  const newVer = mem.version + 1
+  const delta = computeDelta(before, after, newVer)
+  await persist(delta.rows, delta.removed, delta.audit, newVer)
+  useStore.setState({ db: after })
+  mem.version = newVer
+  console.log(`[securedpd] installed ${placed.floorPlans.length} floor plans (v${newVer})`)
 }
 
 export async function reseed() {
@@ -73,6 +91,10 @@ const ACTION_ROLES: Record<string, Role[]> = {
   'audit.addIpRule': ADMIN,
   'audit.removeIpRule': ADMIN,
   'audit.decideBreakGlass': ['cso'],
+  'plans.create': ADMIN,
+  'plans.update': ADMIN,
+  'plans.delete': ADMIN,
+  'plans.saveLayout': ADMIN,
 }
 // Actions the employee app / workstation simulator may perform as an employee (x-spd-app-user).
 const APP_ACTIONS = new Set(['people.bindDevice', 'people.markDeviceLost', 'access.tap', 'access.submitAccessRequest', 'access.cancelAccessRequest', 'ops.registerVisit', 'ops.approveVisit', 'ops.approveChallenge', 'ops.denyChallenge', 'ops.createChallenge', 'ops.passwordSignIn', 'ops.lockWorkstation', 'vehicles.manualDecision', 'incidents.raiseIncident', 'audit.log', 'notifications.markRead'])

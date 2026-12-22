@@ -69,7 +69,7 @@ export async function ensureSchema() {
 
 export const COLLECTIONS = [
   'employees', 'departments', 'devices', 'sessions', 'logins', 'vehicles', 'vehicleSessions', 'parkingAreas', 'zones', 'accessPoints', 'rules', 'schedules', 'holidays', 'accessRequests',
-  'cameras', 'clips', 'incidents', 'visitors', 'visits', 'presence', 'emergencies', 'workstations', 'challenges', 'notifications', 'restoreRequests', 'risks', 'ipRules', 'breakGlass', 'reportRuns', 'reportSchedules', 'apiKeys',
+  'cameras', 'clips', 'incidents', 'visitors', 'visits', 'presence', 'emergencies', 'workstations', 'challenges', 'notifications', 'restoreRequests', 'risks', 'ipRules', 'breakGlass', 'reportRuns', 'reportSchedules', 'apiKeys', 'floorPlans',
 ] as const
 
 export interface Loaded {

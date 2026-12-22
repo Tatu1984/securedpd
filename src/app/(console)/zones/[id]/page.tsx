@@ -44,7 +44,7 @@ export default function ZoneDetail() {
           id: 'overview', label: 'Overview', content: () => (
             <div className="grid gap-4 lg:grid-cols-2">
               <Glass className="p-5"><CardTitle>Policy</CardTitle><KV items={[['Capacity', z.capacity], ['Present now', z.classification === 'private' ? `${presence.length} (count only)` : presence.length], ['Anti-passback', z.antiPassback ? 'On' : 'Off'], ['Tailgating detection', z.tailgatingDetection ? 'On' : 'Off'], ['Visitor escort', z.escortRequired ? 'Required' : 'Not required'], ['Rules', rules.length]]} /><p className="mt-4 text-sm text-muted-foreground">{z.description}</p></Glass>
-              <Glass className="p-5"><CardTitle>On the floor plan</CardTitle><FloorMap building={z.building} floor={z.floor} selectable={false} height={200} /></Glass>
+              <Glass className="p-5"><CardTitle>On the floor plan</CardTitle><FloorMap building={z.building} floor={z.floor} selectable={false} height={260} selectedZoneId={z.id} /></Glass>
             </div>
           ),
         },
