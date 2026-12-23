@@ -94,6 +94,13 @@ const vehicleRows = z.object({
   })).min(1).max(200),
 })
 
+/** The employee parking area with the most free bays (a new car should be able to park). */
+function freestArea(areas: { id: string; kind: string; deletedAt?: string | null; bays: { status: string }[] }[]): string {
+  const free = (a: (typeof areas)[number]) => a.bays.filter((b) => b.status === 'free').length
+  const pool = areas.filter((a) => !a.deletedAt && a.kind === 'employee')
+  return [...(pool.length ? pool : areas)].sort((x, y) => free(y) - free(x))[0]?.id ?? ''
+}
+
 const ENDPOINTS: Record<string, { scope: string; schema: z.ZodType; run: (body: never) => [string, unknown[]] }> = {
   // ALPR + occupant faces at a vehicle gate (VEH-001…006). Returns the gate decision.
   'gate-read': {
@@ -193,12 +200,13 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ pat
       for (const v of parsed.data.vehicles) {
         try {
           const plate = normPlate(v.plate)
-          const { ownerIds, missing, existing, areaId } = await readState((d) => {
+          const { ownerIds, missing, existing, areaId, areas } = await readState((d) => {
             const ids = v.ownerEmpIds.map((x) => d.employees.find((e) => !e.deletedAt && e.empId.toLowerCase() === x.toLowerCase())?.id ?? null)
-            return { ownerIds: ids.filter((x): x is string => !!x), missing: v.ownerEmpIds.filter((_, i) => !ids[i]), existing: d.vehicles.find((x) => !x.deletedAt && x.plate === plate), areaId: d.parkingAreas[0]?.id ?? '' }
+            return { ownerIds: ids.filter((x): x is string => !!x), missing: v.ownerEmpIds.filter((_, i) => !ids[i]), existing: d.vehicles.find((x) => !x.deletedAt && x.plate === plate), areaId: freestArea(d.parkingAreas), areas: d.parkingAreas.map((a) => ({ id: a.id, free: a.bays.filter((b) => b.status === 'free').length })) }
           })
+          const hasFree = (id: string | null) => areas.some((a) => a.id === id && a.free > 0)
           if (missing.length) throw new Error(`Unknown employee ${missing.join(', ')}`)
-          const fields = { make: v.make, model: v.model, color: v.color, kind: v.kind, ownerIds, validTill: v.validTill, schedule: v.schedule }
+          const fields = { make: v.make, model: v.model, color: v.color, kind: v.kind, ownerIds, validTill: v.validTill, schedule: v.schedule, ...(existing && !hasFree(existing.parkingAreaId) ? { parkingAreaId: areaId } : {}) }
           let id = existing?.id
           if (!existing) {
             const { result } = await execute('vehicles.createVehicle', [{ plate, ...fields, parkingAreaId: areaId }], ctx, { internal: true })

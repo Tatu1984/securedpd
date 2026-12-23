@@ -106,6 +106,14 @@ occupants matched against enrolled faces, liveness checked, unknown or low-quali
   - [x] Plate accuracy on `gate.mp4` (5 plates, looped): **110 of 113 accepted reads correct (97%)**. All 3 errors read KL 47 F 7878 as …7876.
   - [x] Face service on this Mac: about 46 ms per photo. A sample face matched its mirror image at cosine 0.96 (threshold 0.363).
 
+**POC mode (2026-12-23): images instead of video.** For the POC the cameras are replaced by uploads:
+Vehicles → Gate cameras takes one plate-camera image and one driver-camera image per car (or a demo capture),
+and enrolment accepts uploaded photos. A demo dataset (`scripts/demo-dataset`: 16 LFW faces under made-up
+names, 17 vehicles, 10 scenarios) loads through `ingest/biometrics/enrol` and `ingest/vehicles`.
+  - [x] All 10 demo scenarios give the expected decision (allowed ×3, wrong driver, stranger, no driver photo, blocked car, unregistered car, suspended employee, expired permit).
+  - [x] Face matching on 32 held-out LFW photos: 32/32 matched (lowest cosine 0.578); 0/4 strangers accepted.
+  - [ ] Allowed cars get no bay while staff parking (P1, P2) is full in the demo data; cars never exit in image mode.
+
 ### Phase 2: Real CCTV analytics
 **Goal:** the camera wall shows real detections; incidents come from real video.
 
