@@ -18,15 +18,27 @@ class Resp:
 
 
 class StabiliserTest(unittest.TestCase):
-    def test_accepts_the_second_agreeing_read(self):
+    def test_accepts_two_strong_reads(self):
         s = PlateStabiliser()
-        self.assertIsNone(s.add("AP 5BE 3663", 0.91, 0.0))
-        self.assertEqual(s.add("ap5be3663", 0.95, 1.0), ("AP5BE3663", 0.95))
+        self.assertIsNone(s.add("AP 5BE 3663", 0.96, 0.0))
+        self.assertEqual(s.add("ap5be3663", 0.99, 1.0), ("AP5BE3663", 0.99))
+
+    def test_votes_out_a_wrong_character(self):
+        s = PlateStabiliser(agree=3)
+        s.add("KL47F7876", 0.96, 0.0)
+        s.add("KL47F7878", 0.999, 0.3)
+        self.assertEqual(s.add("KL47F7878", 0.998, 0.6), ("KL47F7878", 0.999))
+
+    def test_weak_but_consistent_reads_go_to_review(self):
+        s = PlateStabiliser()
+        got = [s.add("WB02AB1234", 0.9, t * 0.3) for t in range(5)]
+        self.assertEqual(got[:4], [None] * 4)
+        self.assertEqual(got[4], ("WB02AB1234", 0.84))  # below SecuredPD's 0.85: an officer checks the plate
 
     def test_rejects_a_single_or_weak_or_old_read(self):
         s = PlateStabiliser()
-        self.assertIsNone(s.add("AP5BE3663", 0.91, 0.0))
-        self.assertIsNone(s.add("AP5BE3663", 0.91, 3.5))  # first read is older than 3 s
+        self.assertIsNone(s.add("AP5BE3663", 0.97, 0.0))
+        self.assertIsNone(s.add("AP5BE3663", 0.97, 3.5))  # first read is older than 3 s
         self.assertIsNone(PlateStabiliser().add("AP5BE3663", 0.6, 0.0))
         s2 = PlateStabiliser()
         s2.add("AP5BE3663", 0.6, 0.0)
@@ -72,11 +84,11 @@ class AgentTest(unittest.TestCase):
         agent = GateAgent(GateConfig(spd_key="k", face_wait=0.0), http=http)
         frame = np.zeros((240, 320, 3), np.uint8)
         box = {"x": 100, "y": 60, "w": 80, "h": 80}
-        agent.on_plates([{"text": "AP5BE3663", "confidence": 0.9}], 0.0)  # opens the driver window
+        agent.on_plates([{"text": "AP5BE3663", "confidence": 0.96}], 0.0)  # opens the driver window
         agent.on_driver_faces(frame, [{"box": box, "embedding": [0.2] * 128, "quality": 0.5, "liveness": 0.5}])
         agent.on_driver_faces(frame, [{"box": box, "embedding": [0.3] * 128, "quality": 0.9, "liveness": 0.95}])
-        got = agent.on_plates([{"text": "AP5BE3663", "confidence": 0.92}], 1.0)
-        self.assertEqual(got, ("AP5BE3663", 0.92))
+        got = agent.on_plates([{"text": "AP5BE3663", "confidence": 0.97}], 1.0)
+        self.assertEqual(got, ("AP5BE3663", 0.97))
         self.assertEqual(agent.finish(*got)["status"], "allowed")
         self.assertIsNone(agent.finish(*got))  # same plate again within 60 s
         self.assertEqual(len(sent), 1)

@@ -45,19 +45,21 @@ export const decideRestore = action('audit.decideRestore', function decideRestor
   return rq
 })
 
-export const verifyIntegrity = action('audit.verifyIntegrity', function verifyIntegrity(): { ok: boolean; checked: number; brokenAt: AuditRecord | null; verifiedAt: string } {
+export const verifyIntegrity = action('audit.verifyIntegrity', function verifyIntegrity(): { ok: boolean; checked: number; brokenAt: AuditRecord | null; verifiedAt: string; fromSeq: number } {
   const list = db().audit
-  let prev = 'GENESIS'
+  // The server holds the newest records; the window is anchored to the archive by its first record's prevHash
+  // (the full chain in Postgres is verified by "Verify full archive").
+  let prev = list[0] && list[0].seq > 1 ? list[0].prevHash : 'GENESIS'
   for (const r of list) {
     if (r.prevHash !== prev || hashRecord(r) !== r.hash) {
       recordAudit({ action: 'INTEGRITY_CHECK_FAILED', entity: { type: 'audit', id: r.id, label: `Record #${r.seq}` }, result: 'failed' })
       notify({ title: 'Audit trail integrity failure', body: `Hash chain broken at record #${r.seq}`, kind: 'security', href: '/audit/integrity', forRoles: ['cso', 'auditor', 'super_admin'] })
-      return { ok: false, checked: r.seq, brokenAt: r, verifiedAt: nowIso() }
+      return { ok: false, checked: r.seq, brokenAt: r, verifiedAt: nowIso(), fromSeq: list[0]?.seq ?? 0 }
     }
     prev = r.hash
   }
   recordAudit({ action: 'INTEGRITY_CHECK_PASSED', entity: { type: 'audit', id: 'chain', label: `${list.length} records verified` } })
-  return { ok: true, checked: list.length, brokenAt: null, verifiedAt: nowIso() }
+  return { ok: true, checked: list.length, brokenAt: null, verifiedAt: nowIso(), fromSeq: list[0]?.seq ?? 0 }
 })
 
 // ---------- network ----------

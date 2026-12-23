@@ -287,7 +287,7 @@ function GateTab() {
       {held.map((s) => (
         <div key={s.id} className="rounded-2xl border p-3">
           <div className="flex items-center justify-between"><span className="mono rounded border bg-white px-1.5 font-bold text-black">{s.plate}</span><span className="text-[11px] text-muted-foreground">{ago(s.at)}</span></div>
-          <div className="mt-2 space-y-1">{s.occupants.map((o, i) => <div key={i} className="flex items-center justify-between text-xs"><span>{seatLabel(o.seat)}</span><StatusBadge status={o.status} /></div>)}</div>
+          <div className="mt-2 space-y-1">{s.occupants.map((o, i) => <div key={i}><div className="flex items-center justify-between text-xs"><span>{seatLabel(o.seat)}</span><StatusBadge status={o.status} /></div>{o.captureId && <PhoneCapture id={o.captureId} />}</div>)}</div>
           <div className="mt-1 text-xs text-warn">{s.reasons.join(' · ')}</div>
           <div className="mt-3 grid grid-cols-2 gap-2">
             <Button size="sm" onClick={async () => { const r = await askReason({ title: `Approve ${s.plate}?`, confirmText: 'Approve', reasonLabel: 'How did you verify?' }); if (r) run(() => manualDecision(s.id, true, r), { success: `${s.plate} approved` }) }}><Check className="size-4" />Approve</Button>
@@ -334,4 +334,22 @@ function VerifyTab() {
       )}
     </div>
   )
+}
+
+/** The face the gate camera captured, fetched with this phone's token only when the officer asks (audited). */
+function PhoneCapture({ id }: { id: string }) {
+  const [url, setUrl] = React.useState<string | null>(null)
+  const [state, setState] = React.useState<'idle' | 'loading' | 'gone'>('idle')
+  React.useEffect(() => () => { if (url) URL.revokeObjectURL(url) }, [url])
+  if (state === 'gone') return <div className="mt-1 text-[11px] text-muted-foreground">The captured face is no longer kept.</div>
+  if (url) return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img src={url} alt="Face captured at the gate" className="mt-1.5 size-24 rounded-lg border object-cover" />
+  )
+  return <button className="mt-1 text-[11px] font-medium text-primary" disabled={state === 'loading'} onClick={async () => {
+    setState('loading')
+    const r = await apiFetch(`/api/v1/biometrics/capture/${id}`).catch(() => null)
+    if (!r || !r.ok) { setState('gone'); return }
+    setUrl(URL.createObjectURL(await r.blob()))
+  }}>{state === 'loading' ? 'Loading…' : 'Show captured face'}</button>
 }

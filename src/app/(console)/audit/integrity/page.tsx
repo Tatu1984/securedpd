@@ -15,6 +15,8 @@ import { toast } from 'sonner'
 export default function Integrity() {
   const audit = useDB((d) => d.audit)
   const [result, setResult] = React.useState<Awaited<ReturnType<typeof verifyIntegrity>> | null>(null)
+  const [archive, setArchive] = React.useState<{ ok: boolean; checked: number; brokenAtSeq: number | null } | null>(null)
+  const [archiveBusy, setArchiveBusy] = React.useState(false)
   const [tamper, setTamper] = React.useState<{ blocked: boolean; message: string; seq: number } | null>(null)
   const [busy, setBusy] = React.useState(false)
   const verify = async () => { setBusy(true); const r = await verifyIntegrity().then((x) => x, (e) => { toast.error('Verification failed', { description: (e as Error).message }); return null }); setBusy(false); if (!r) return; setResult(r); if (r.ok) toast.success('Audit trail intact', { description: `${r.checked} records verified` }); else toast.error('Tampering detected', { description: `Chain broken at record #${r.checked}` }) }
@@ -30,6 +32,10 @@ export default function Integrity() {
             <span className={`grid size-16 place-items-center rounded-3xl ${!result ? 'bg-muted' : result.ok ? 'bg-ok-bg text-ok' : 'bg-danger-bg text-danger'}`}>{busy ? <Loader2 className="size-7 animate-spin" /> : !result ? <Fingerprint className="size-7" /> : result.ok ? <ShieldCheck className="size-7" /> : <ShieldX className="size-7" />}</span>
             <div className="flex-1"><div className="text-xl font-semibold">{!result ? 'Not verified in this session' : result.ok ? 'Chain intact' : 'Chain broken'}</div><div className="text-sm text-muted-foreground">{result ? `${result.checked} of ${audit.length} records checked · ${dts(result.verifiedAt)}` : `${audit.length} records in the chain`}</div></div>
             <Button onClick={verify} disabled={busy}><Fingerprint className="size-4" />Verify now</Button>
+          </div>
+          <div className="mt-4 flex flex-wrap items-center gap-3 rounded-xl border p-3 text-sm">
+            <span className="flex-1">{archive ? (archive.ok ? <span className="text-ok">Full archive intact · {archive.checked} records in Postgres verified</span> : <span className="text-danger">Archive chain broken at record #{archive.brokenAtSeq}</span>) : <span className="text-muted-foreground">The server keeps the newest records in memory{result?.fromSeq && result.fromSeq > 1 ? ` (from #${result.fromSeq})` : ''}; the full trail is in Postgres.</span>}</span>
+            <Button variant="outline" size="sm" disabled={archiveBusy} onClick={async () => { setArchiveBusy(true); try { const r = await fetch('/api/v1/audit/verify-archive', { method: 'POST' }); const b = await r.json(); if (!r.ok) throw new Error(b.error); setArchive(b) } catch (e) { toast.error('Archive check failed', { description: (e as Error).message }) } finally { setArchiveBusy(false) } }}>{archiveBusy ? <Loader2 className="size-4 animate-spin" /> : <ShieldCheck className="size-4" />}Verify full archive</Button>
           </div>
           {result && !result.ok && result.brokenAt && (
             <div className="mt-5 rounded-xl border border-danger/40 bg-danger-bg p-4 text-sm text-danger">Record #{result.brokenAt.seq} ({result.brokenAt.action} · {result.brokenAt.entity.label}) no longer matches its hash. A critical alert was sent to the CSO and Auditor. <button className="underline" onClick={() => openAuditRecord(result.brokenAt!)}>Inspect record</button></div>

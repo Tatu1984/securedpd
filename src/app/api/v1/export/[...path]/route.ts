@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { readState, execute } from '@/securedpd/server/engine'
 import { contextFor, errorResponse } from '@/securedpd/server/http'
 import { requireApiKey } from '@/securedpd/server/api-keys'
+import { auditPage } from '@/securedpd/server/db'
 import type { AuditRecord } from '@/securedpd/data/types'
 
 export const runtime = 'nodejs'
@@ -31,10 +32,10 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ path
     const key = await requireApiKey(req, 'audit:read')
     const after = Math.max(0, Number(req.nextUrl.searchParams.get('after') ?? 0) || 0)
     const limit = Math.min(1000, Math.max(1, Number(req.nextUrl.searchParams.get('limit') ?? 500) || 500))
-    const { records, last } = await readState((d) => {
-      const list = d.audit.filter((a) => a.seq > after).slice(0, limit)
-      return { records: list, last: d.audit.length ? d.audit[d.audit.length - 1].seq : 0 }
-    })
+    const mem = await readState((d) => ({ first: d.audit[0]?.seq ?? 1, list: d.audit.filter((a) => a.seq > after).slice(0, limit), last: d.audit.length ? d.audit[d.audit.length - 1].seq : 0 }))
+    // A receiver catching up from before the in-memory window reads from the archive (Postgres).
+    const records = after + 1 < mem.first ? await auditPage({ after, limit }) : mem.list
+    const last = mem.last
     const ctx = { ...contextFor(req, `system:integration (${key.name})`, null), deviceLabel: `API key ${key.prefix}…`, deviceId: key.id }
     execute('ingest.keyUsed', [key.id], ctx, { internal: true }).catch(() => {})
     const next = records.length ? records[records.length - 1].seq : after
@@ -80,7 +81,7 @@ async function metrics(req: NextRequest) {
     g('securedpd_vehicle_sessions', 'Vehicle gate sessions held in the current window, by decision', count(d.vehicleSessions, (v) => v.status).map(([k, v]) => [{ status: k }, v]))
     g('securedpd_sessions_active', 'Signed-in sessions by channel', count(d.sessions.filter((s) => !s.endedAt), (s) => s.channel).map(([k, v]) => [{ channel: k }, v]))
     g('securedpd_risks_open', 'Open account-risk detections', [[{}, d.risks.filter((r) => r.status === 'open').length]])
-    g('securedpd_audit_records', 'Records in the audit trail', [[{}, d.audit.length]])
+    g('securedpd_audit_records', 'Records in the audit trail', [[{}, d.audit.length ? d.audit[d.audit.length - 1].seq : 0]])
     return lines.join('\n') + '\n'
   })
   return new NextResponse(body, { headers: { 'content-type': 'text/plain; version=0.0.4; charset=utf-8' } })

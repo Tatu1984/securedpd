@@ -7,7 +7,7 @@ import { buildSeed } from '../data/seed'
 import { installCampusPlans } from '../data/floorplans'
 import { checkAction } from './policy'
 import { buildMatrixDefaults } from '../data/seed'
-import { ensureSchema, loadAll, seedAll, persist, COLLECTIONS, type Loaded } from './db'
+import { ensureSchema, loadAll, seedAll, persist, COLLECTIONS, AUDIT_WINDOW, type Loaded } from './db'
 // Register every action (side-effect imports).
 import '../services/people'
 import '../services/access'
@@ -197,7 +197,8 @@ function computeDelta(before: DBState, after: DBState, newVer: number) {
     for (const id of prev.keys()) { removed.push({ collection: k, id }); o.ids.delete(id) }
   }
   if (before.settings !== after.settings) rows.push({ collection: '__meta', id: 'settings', ord: 0, data: after.settings })
-  const audit: AuditRecord[] = after.audit.slice(before.audit.length)
+  const lastSeq = before.audit.length ? before.audit[before.audit.length - 1].seq : 0
+  const audit: AuditRecord[] = after.audit.filter((a) => a.seq > lastSeq)
   for (const r of rows) l.rowVer.set(`${r.collection}/${r.id}`, newVer)
   for (const a of audit) l.auditVer.set(a.seq, newVer)
   for (const r of removed) mem.tombstones.push({ ...r, ver: newVer })
@@ -253,6 +254,7 @@ export async function execute(name: string, args: unknown[], ctx: RequestContext
         await persist(delta.rows, delta.removed, delta.audit, newVer)
         mem.version = newVer
         announce(newVer)
+        trimAudit()
       } catch (e) {
         useStore.setState({ db: before })
         mem.loaded = null // reload from the database on next request
@@ -266,6 +268,15 @@ export async function execute(name: string, args: unknown[], ctx: RequestContext
     }
     return { result, payload }
   })
+}
+
+/** Keeps only the newest AUDIT_WINDOW records in memory (they are all in Postgres already). */
+function trimAudit() {
+  const d = useStore.getState().db as DBState
+  if (d.audit.length <= AUDIT_WINDOW + 250) return
+  const drop = d.audit.slice(0, d.audit.length - AUDIT_WINDOW)
+  for (const a of drop) mem.loaded?.auditVer.delete(a.seq)
+  useStore.setState({ db: { ...d, audit: d.audit.slice(-AUDIT_WINDOW) } })
 }
 
 export async function stateSince(since: number): Promise<StatePayload> {

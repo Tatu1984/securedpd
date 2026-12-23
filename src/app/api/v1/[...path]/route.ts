@@ -1,6 +1,8 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { execute, stateSince, readState, reseed, personaOf, changes } from '@/securedpd/server/engine'
-import { attemptAuditTamper } from '@/securedpd/server/db'
+import { attemptAuditTamper, auditPage, verifyArchive } from '@/securedpd/server/db'
+import { levelOf } from '@/securedpd/server/policy'
+import { hashRecord } from '@/securedpd/data/hash'
 import { signSession, readSession, setSessionCookie, clearSessionCookie, contextFor, ensureDeviceCookie, deviceId, errorResponse, demoLoginEnabled, simulationEnabled, clientIp, geoFor, deviceLabel } from '@/securedpd/server/http'
 import { storeBindingCode, checkBindingCode, storeDeviceKey, issueNonce, openDeviceSession, AuthError } from '@/securedpd/server/device-auth'
 import { startLogin, collect, pendingFor, decide, findAccount } from '@/securedpd/server/login-requests'
@@ -36,6 +38,15 @@ export async function GET(req: NextRequest, { params }: Ctx) {
   try {
     if (path === 'health') return NextResponse.json({ ok: true, version: (await stateSince(-1)).version })
     if (path === 'auth/config') return NextResponse.json({ demoLogin: demoLoginEnabled() })
+    if (path === 'audit/history') {
+      // Older audit records from the archive (Postgres), newest first, before a sequence number.
+      const s = await requireSession(req)
+      const me = personaOf(s.pid)
+      const ok = await readState((d) => !!me && levelOf(d, me.role, ['Audit trail & activity']) !== 'none')
+      if (!ok) throw fail('Your role cannot read the audit trail', 'permission')
+      const before = Number(req.nextUrl.searchParams.get('before') ?? 0) || Number.MAX_SAFE_INTEGER
+      return NextResponse.json({ records: await auditPage({ before, limit: Number(req.nextUrl.searchParams.get('limit') ?? 200) || 200 }) })
+    }
     if (path === 'auth/personas') return NextResponse.json(demoLoginEnabled() ? await readState((_d, p) => p) : [])
     if (path === 'auth/me') {
       const s = await requireSession(req, { allowBlocked: true })
@@ -198,6 +209,16 @@ export async function POST(req: NextRequest, { params }: Ctx) {
       const { result: sid } = await execute('auth.login', ['passkey'], contextFor(req, s.pid, dev), { internal: true })
       setSessionCookie(res, await signSession(String(sid), s.pid))
       return res
+    }
+    if (path === 'audit/verify-archive') {
+      // The whole hash chain as stored in Postgres (not just the records held in memory).
+      const s = await requireSession(req)
+      const me = personaOf(s.pid)
+      const ok = await readState((d) => !!me && levelOf(d, me.role, ['Audit trail & activity']) !== 'none')
+      if (!ok) throw fail('Your role cannot verify the audit trail', 'permission')
+      const r = await verifyArchive(hashRecord)
+      await execute('audit.log', [{ action: r.ok ? 'ARCHIVE_INTEGRITY_PASSED' : 'ARCHIVE_INTEGRITY_FAILED', entity: { type: 'audit', id: 'archive', label: r.ok ? `${r.checked} archived records verified` : `Archive chain broken at record #${r.brokenAtSeq}` }, result: r.ok ? 'success' : 'failed' }], contextFor(req, s.pid, deviceId(req)), { internal: true }).catch(() => {})
+      return NextResponse.json(r)
     }
     if (path === 'audit/tamper-test') {
       const s = await requireSession(req)

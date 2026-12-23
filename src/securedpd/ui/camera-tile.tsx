@@ -27,7 +27,10 @@ export function useDetections(cam: Camera): Box[] {
   const lastPlate = useDB((d) => d.vehicleSessions[0])
   const names = useDB((d) => d.presence.filter((p) => p.zoneId === cam.zoneId && p.personId).slice(0, 3).map((p) => d.employees.find((e) => e.id === p.personId)?.name ?? 'Unknown'))
   const companion = useDB((d) => d.incidents.find((i) => i.cameraId === cam.id && ['open', 'acknowledged', 'investigating'].includes(i.status)))
+  const namesKey = names.join('|')
+  const companionId = companion?.id ?? null
   return React.useMemo(() => {
+    const names = namesKey ? namesKey.split('|') : []
     if (cam.status !== 'online' && cam.status !== 'degraded') return []
     const r = seeded(cam.id)
     if (cam.kind === 'anpr' && lastPlate) {
@@ -35,11 +38,11 @@ export function useDetections(cam: Camera): Box[] {
       return [{ x: 34, y: 50, w: 32, h: 26, label: `${lastPlate.plate} · ${Math.round(lastPlate.plateConfidence * 100)}%`, tone }]
     }
     const boxes: Box[] = names.map((n, i) => ({ x: 14 + i * 26 + r() * 6, y: 18 + r() * 10, w: 15 + r() * 4, h: 52 + r() * 10, label: `${n.split(' ')[0]} ${n.split(' ')[1]?.[0] ?? ''}. · ${88 + Math.floor(r() * 11)}%`, tone: 'ok' as const }))
-    if (companion) boxes.push({ x: 66, y: 22, w: 15, h: 56, label: 'Unknown', tone: 'bad' })
+    if (companionId) boxes.push({ x: 66, y: 22, w: 15, h: 56, label: 'Unknown', tone: 'bad' })
     if (!boxes.length && cam.kind === 'cctv') boxes.push({ x: 20 + r() * 40, y: 30, w: 16, h: 48, label: `Person · ${80 + Math.floor(r() * 15)}%`, tone: 'info' })
     if (cam.status === 'degraded') boxes.push({ x: 8, y: 26, w: 18, h: 44, label: 'Low confidence 61%', tone: 'warn' })
     return boxes
-  }, [cam.id, cam.kind, cam.status, lastPlate, names.join(','), companion?.id])
+  }, [cam.id, cam.kind, cam.status, lastPlate, namesKey, companionId])
 }
 
 const BOX_TONE = {

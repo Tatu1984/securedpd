@@ -212,10 +212,10 @@ audited. Muster board shows "Counted on muster cameras". Demo snapshots: `script
 ---
 
 ## Known issues to fix along the way
-- Plate stabiliser: two agreeing reads can still both be wrong (KL 47 F 7878 → …7876). Consider three reads, or voting per character.
-- The officer's phone (Gate tab) shows held cars but not the face crop; the crop is on the console review screen.
+- ~~Plate stabiliser misreads~~ fixed 2026-12-23: per-character voting; 2 strong reads (≥ 0.95) accept, 5 weaker ones go to officer review. Gate footage: 106/116 → 113/113 accepted reads correct.
+- ~~Phone Gate tab without the face crop~~ fixed 2026-12-23: "Show captured face" on the phone (bound-phone auth, same role check, audited).
 - The gate agent uses the plate detector as its trigger (no vehicle detector). Fine for a gate-mounted camera; revisit for wide views.
-- `src/securedpd/ui/camera-tile.tsx`: a `useMemo` with a computed dependency (React Compiler lint error, from the UI stage).
+- ~~camera-tile useMemo lint error~~ fixed 2026-12-23.
 - The full state is sent on first load. That's fine for the demo campus, but too heavy at real scale (Phase 6).
-- The audit trail is held in server memory; it grows without bound until Phase 6 pages it.
+- ~~Audit trail grows in memory~~ fixed 2026-12-23: the server keeps the newest `SPD_AUDIT_WINDOW` (5000) records; older ones load from Postgres (Audit → Load older records; SIEM feed reads the archive); Integrity → Verify full archive walks the whole chain in Postgres.
 - Under plain `next dev` the client IP isn't verified (run `server.js` or set `SPD_TRUSTED_PROXY_HOPS`).

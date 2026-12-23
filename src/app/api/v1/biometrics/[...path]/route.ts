@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { randomBytes } from 'crypto'
 import { execute, readState, personaOf } from '@/securedpd/server/engine'
 import { contextFor, deviceId, errorResponse } from '@/securedpd/server/http'
-import { requireSession } from '@/securedpd/server/caller'
+import { requireSession, requireCaller } from '@/securedpd/server/caller'
 import { checkAction, levelOf } from '@/securedpd/server/policy'
 import { putSecret, getSecret, deleteSecret } from '@/securedpd/server/secrets'
 import { analyzeImage, mainFace, fromDataUrl } from '@/securedpd/server/face-client'
@@ -80,13 +80,15 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ pat
 export async function GET(req: NextRequest, { params }: { params: Promise<{ path: string[] }> }) {
   const parts = (await params).path
   try {
-    const { s, me } = await caller(req)
+    // A console session, or an officer's bound phone (Gate tab): the same role check applies to both.
+    const c = await requireCaller(req)
+    const me = personaOf(c.pid) as Persona
     if (parts[0] !== 'capture' || parts.length !== 2 || !/^cap-[a-z0-9-]+$/i.test(parts[1])) return NextResponse.json({ error: 'Not found' }, { status: 404 })
     const allowed = await readState((d) => ['read', 'full'].includes(levelOf(d, me.role, ['Manual gate decisions', 'Vehicles & parking'])))
     if (!allowed) throw fail('Your role cannot view gate captures', 'permission')
     const jpeg = await getCapture(parts[1])
     if (!jpeg) return NextResponse.json({ error: 'This capture was deleted (the review was decided or it expired)' }, { status: 404 })
-    await execute('audit.logSensitiveView', ['gate_capture', parts[1], 'Viewed a gate face capture for review'], contextFor(req, s.pid, deviceId(req)), { internal: true }).catch(() => {})
+    await execute('audit.logSensitiveView', ['gate_capture', parts[1], c.kind === 'device' ? 'Viewed a gate face capture for review (officer phone)' : 'Viewed a gate face capture for review'], c.kind === 'device' ? contextFor(req, c.pid, null, c) : contextFor(req, c.pid, deviceId(req)), { internal: true }).catch(() => {})
     return new NextResponse(new Uint8Array(jpeg), { headers: { 'content-type': 'image/jpeg', 'cache-control': 'private, no-store' } })
   } catch (e) {
     return errorResponse(e)

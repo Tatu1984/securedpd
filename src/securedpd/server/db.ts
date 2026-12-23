@@ -81,13 +81,41 @@ export interface Loaded {
   auditVer: Map<number, number> // seq -> ver
 }
 
+/** Audit records kept in server memory (and sent to consoles); the full trail is always in spd_audit. */
+export const AUDIT_WINDOW = Math.max(200, Number(process.env.SPD_AUDIT_WINDOW ?? 5000) || 5000)
+
+/** Audit records from Postgres: after a sequence number (oldest first) or before one (newest first). */
+export async function auditPage(opts: { after?: number; before?: number; limit: number }): Promise<AuditRecord[]> {
+  const limit = Math.min(1000, Math.max(1, opts.limit))
+  if (opts.before !== undefined) {
+    const r = await pool().query(`SELECT data FROM spd_audit WHERE seq < $1 ORDER BY seq DESC LIMIT $2`, [opts.before, limit])
+    return r.rows.map((x) => x.data as AuditRecord)
+  }
+  const r = await pool().query(`SELECT data FROM spd_audit WHERE seq > $1 ORDER BY seq LIMIT $2`, [opts.after ?? 0, limit])
+  return r.rows.map((x) => x.data as AuditRecord)
+}
+
+/** Walks the whole hash chain in Postgres, in batches. */
+export async function verifyArchive(hash: (r: AuditRecord) => string): Promise<{ ok: boolean; checked: number; brokenAtSeq: number | null; lastSeq: number }> {
+  let prev = 'GENESIS', after = 0, checked = 0
+  for (;;) {
+    const batch = await auditPage({ after, limit: 1000 })
+    if (!batch.length) return { ok: true, checked, brokenAtSeq: null, lastSeq: after }
+    for (const r of batch) {
+      if (r.prevHash !== prev || hash(r) !== r.hash) return { ok: false, checked, brokenAtSeq: r.seq, lastSeq: r.seq }
+      prev = r.hash; after = r.seq; checked++
+    }
+  }
+}
+
 export async function loadAll(): Promise<Loaded | null> {
   const c = pool()
   const meta = await c.query(`SELECT key, value FROM spd_meta`)
   const m = Object.fromEntries(meta.rows.map((r) => [r.key, r.value]))
   if (m.version === undefined) return null
   const rows = await c.query(`SELECT collection, id, ord, ver, data FROM spd_records ORDER BY collection, ord`)
-  const audit = await c.query(`SELECT seq, ver, data FROM spd_audit ORDER BY seq`)
+  // Only the most recent records are held in memory; older ones stay in Postgres (auditPage / verifyArchive).
+  const audit = await c.query(`SELECT seq, ver, data FROM (SELECT seq, ver, data FROM spd_audit ORDER BY seq DESC LIMIT $1) w ORDER BY seq`, [AUDIT_WINDOW])
   const db = Object.fromEntries(COLLECTIONS.map((k) => [k, [] as unknown[]])) as unknown as DBState
   const ord: Loaded['ord'] = new Map()
   const rowVer: Loaded['rowVer'] = new Map()
