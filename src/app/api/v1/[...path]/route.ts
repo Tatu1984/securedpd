@@ -216,8 +216,12 @@ export async function POST(req: NextRequest, { params }: Ctx) {
       const me = personaOf(s.pid)
       const ok = await readState((d) => !!me && levelOf(d, me.role, ['Audit trail & activity']) !== 'none')
       if (!ok) throw fail('Your role cannot verify the audit trail', 'permission')
-      const r = await verifyArchive(hashRecord)
-      await execute('audit.log', [{ action: r.ok ? 'ARCHIVE_INTEGRITY_PASSED' : 'ARCHIVE_INTEGRITY_FAILED', entity: { type: 'audit', id: 'archive', label: r.ok ? `${r.checked} archived records verified` : `Archive chain broken at record #${r.brokenAtSeq}` }, result: r.ok ? 'success' : 'failed' }], contextFor(req, s.pid, deviceId(req)), { internal: true }).catch(() => {})
+      const chain = await verifyArchive(hashRecord)
+      const { verifyAnchors } = await import('@/securedpd/server/anchors')
+      const anchors = await verifyAnchors()
+      const r = { ...chain, ok: chain.ok && anchors.ok, chainOk: chain.ok, anchors }
+      const label = !chain.ok ? `Archive chain broken at record #${chain.brokenAtSeq}` : !anchors.ok ? `Signed anchors: ${anchors.problem}` : `${chain.checked} archived records verified · ${anchors.anchors} signed anchors match`
+      await execute('audit.log', [{ action: r.ok ? 'ARCHIVE_INTEGRITY_PASSED' : 'ARCHIVE_INTEGRITY_FAILED', entity: { type: 'audit', id: 'archive', label }, result: r.ok ? 'success' : 'failed' }], contextFor(req, s.pid, deviceId(req)), { internal: true }).catch(() => {})
       return NextResponse.json(r)
     }
     if (path === 'audit/tamper-test') {

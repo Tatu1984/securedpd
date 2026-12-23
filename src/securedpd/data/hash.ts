@@ -1,7 +1,11 @@
+import { sha256 } from '@noble/hashes/sha2'
+import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils'
 import type { AuditRecord } from './types'
 
-// Deterministic 256-bit style hex digest (4 × cyrb53 lanes). Demo-grade tamper evidence for the UI stage;
-// the backend stage replaces this with SHA-256 + HSM-signed anchors.
+// Audit records are chained with SHA-256 (synchronous, so the same code runs in the browser and on the server).
+// Records written before 2026-12-23 used the legacy 4 × cyrb53 digest below; they stay verifiable with it because
+// the audit table is append-only. The chain head is also signed on the server (audit anchors, see server/anchors.ts).
+export const HASH_ALG = 'sha256' as const
 function cyrb53(str: string, seed = 0) {
   let h1 = 0xdeadbeef ^ seed, h2 = 0x41c6ce57 ^ seed
   for (let i = 0; i < str.length; i++) {
@@ -14,8 +18,13 @@ function cyrb53(str: string, seed = 0) {
   return (h2 >>> 0).toString(16).padStart(8, '0') + (h1 >>> 0).toString(16).padStart(8, '0')
 }
 
-export function digest(s: string) {
+/** Legacy demo digest (records without hashAlg). */
+export function legacyDigest(s: string) {
   return cyrb53(s, 1) + cyrb53(s, 2) + cyrb53(s, 3) + cyrb53(s, 4)
+}
+
+export function sha256Hex(s: string) {
+  return bytesToHex(sha256(utf8ToBytes(s)))
 }
 
 function stable(v: unknown): string {
@@ -32,5 +41,6 @@ export function canonical(rec: Omit<AuditRecord, 'hash'> | AuditRecord) {
 }
 
 export function hashRecord(rec: AuditRecord) {
-  return digest(rec.prevHash + '|' + canonical(rec))
+  const input = rec.prevHash + '|' + canonical(rec)
+  return rec.hashAlg === 'sha256' ? sha256Hex(input) : legacyDigest(input)
 }

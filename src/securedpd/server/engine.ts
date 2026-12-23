@@ -98,7 +98,20 @@ function startScheduler() {
   }
   // The timer is created once per process but always calls the newest copy of this code: after a hot reload in
   // development, an old copy must never keep writing with its own (stale) state.
-  global.__spdJobTick = () => { tick(); biometrics() }
+  // Signed audit anchors: the chain head is signed every 5 minutes (when it moved), with a key kept outside the
+  // database (server/anchors.ts).
+  let lastAnchor = 0
+  const anchor = async () => {
+    if (Date.now() - lastAnchor < 5 * 60_000) return
+    lastAnchor = Date.now()
+    try {
+      const { anchorHead } = await import('./anchors')
+      await anchorHead()
+    } catch (e) {
+      console.error('[securedpd] audit anchor failed', e)
+    }
+  }
+  global.__spdJobTick = () => { tick(); biometrics(); anchor() }
   if (global.__spdJobs) return
   global.__spdJobs = setInterval(() => global.__spdJobTick?.(), 30_000)
   setTimeout(() => global.__spdJobTick?.(), 2_000)

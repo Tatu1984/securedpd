@@ -5,7 +5,7 @@
 import { create } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
 import type { AuditChange, AuditRecord, CollectionName, Collections, DBState, Notification, Persona, Role } from './types'
-import { hashRecord } from './hash'
+import { hashRecord, HASH_ALG } from './hash'
 import { DeviceRevoked } from './device-key'
 import { ValidationError, PermissionError } from './errors'
 import { setDeltaHandler, setAuthLostHandler, callAction, apiFetch, inDeviceMode, deviceTokenNow } from './action'
@@ -291,6 +291,7 @@ export function recordAudit(input: AuditInput): AuditRecord {
     sensitive: !!input.sensitive,
     ...(input.subject ? { subject: input.subject } : {}),
     ...(input.occurredAt ? { occurredAt: input.occurredAt } : {}),
+    hashAlg: HASH_ALG,
     prevHash: last?.hash ?? 'GENESIS',
     hash: '',
   }

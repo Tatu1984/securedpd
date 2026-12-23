@@ -15,7 +15,7 @@ import { toast } from 'sonner'
 export default function Integrity() {
   const audit = useDB((d) => d.audit)
   const [result, setResult] = React.useState<Awaited<ReturnType<typeof verifyIntegrity>> | null>(null)
-  const [archive, setArchive] = React.useState<{ ok: boolean; checked: number; brokenAtSeq: number | null } | null>(null)
+  const [archive, setArchive] = React.useState<{ ok: boolean; chainOk?: boolean; checked: number; brokenAtSeq: number | null; anchors?: { ok: boolean; anchors: number; lastAnchoredSeq: number | null; problem: string | null } } | null>(null)
   const [archiveBusy, setArchiveBusy] = React.useState(false)
   const [tamper, setTamper] = React.useState<{ blocked: boolean; message: string; seq: number } | null>(null)
   const [busy, setBusy] = React.useState(false)
@@ -34,7 +34,7 @@ export default function Integrity() {
             <Button onClick={verify} disabled={busy}><Fingerprint className="size-4" />Verify now</Button>
           </div>
           <div className="mt-4 flex flex-wrap items-center gap-3 rounded-xl border p-3 text-sm">
-            <span className="flex-1">{archive ? (archive.ok ? <span className="text-ok">Full archive intact · {archive.checked} records in Postgres verified</span> : <span className="text-danger">Archive chain broken at record #{archive.brokenAtSeq}</span>) : <span className="text-muted-foreground">The server keeps the newest records in memory{result?.fromSeq && result.fromSeq > 1 ? ` (from #${result.fromSeq})` : ''}; the full trail is in Postgres.</span>}</span>
+            <span className="flex-1">{archive ? (archive.ok ? <span className="text-ok">Full archive intact · {archive.checked} records in Postgres verified{archive.anchors ? ` · ${archive.anchors.anchors} signed anchors match${archive.anchors.lastAnchoredSeq ? ` (last at #${archive.anchors.lastAnchoredSeq})` : ''}` : ''}</span> : archive.chainOk === false || !archive.anchors ? <span className="text-danger">Archive chain broken at record #{archive.brokenAtSeq}</span> : <span className="text-danger">Signed anchors do not match: {archive.anchors.problem}</span>) : <span className="text-muted-foreground">The server keeps the newest records in memory{result?.fromSeq && result.fromSeq > 1 ? ` (from #${result.fromSeq})` : ''}; the full trail is in Postgres.</span>}</span>
             <Button variant="outline" size="sm" disabled={archiveBusy} onClick={async () => { setArchiveBusy(true); try { const r = await fetch('/api/v1/audit/verify-archive', { method: 'POST' }); const b = await r.json(); if (!r.ok) throw new Error(b.error); setArchive(b) } catch (e) { toast.error('Archive check failed', { description: (e as Error).message }) } finally { setArchiveBusy(false) } }}>{archiveBusy ? <Loader2 className="size-4 animate-spin" /> : <ShieldCheck className="size-4" />}Verify full archive</Button>
           </div>
           {result && !result.ok && result.brokenAt && (

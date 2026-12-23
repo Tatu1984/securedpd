@@ -468,6 +468,9 @@ export interface AuditRecord {
   subject?: { id: ID; name: string }
   /** When it happened, if earlier than `at` (an offline door decision synced later). */
   occurredAt?: string
+  /** 'sha256' on every record since 2026-12-23. Older records (no field) carry the legacy demo digest; the audit
+   *  table is append-only, so they are verified with the algorithm they were written with. */
+  hashAlg?: 'sha256'
   prevHash: string
   hash: string
 }

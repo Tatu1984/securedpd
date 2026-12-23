@@ -28,7 +28,13 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ path
   try {
     if (path === 'cameras') return cameras(req)
     if (path === 'metrics') return metrics(req)
-    if (path !== 'audit') return NextResponse.json({ error: 'Not found', endpoints: ['audit', 'cameras', 'metrics'] }, { status: 404 })
+    if (path === 'audit-anchors') {
+      // Signed chain heads and the public key, so the SIEM or an auditor can check the chain independently.
+      await requireApiKey(req, 'audit:read')
+      const { exportAnchors } = await import('@/securedpd/server/anchors')
+      return NextResponse.json(await exportAnchors())
+    }
+    if (path !== 'audit') return NextResponse.json({ error: 'Not found', endpoints: ['audit', 'audit-anchors', 'cameras', 'metrics'] }, { status: 404 })
     const key = await requireApiKey(req, 'audit:read')
     const after = Math.max(0, Number(req.nextUrl.searchParams.get('after') ?? 0) || 0)
     const limit = Math.min(1000, Math.max(1, Number(req.nextUrl.searchParams.get('limit') ?? 500) || 500))

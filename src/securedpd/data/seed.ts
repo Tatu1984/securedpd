@@ -4,7 +4,7 @@ import type {
   ReportSchedule, RiskDetection, Role, Schedule, Session, Settings, Vehicle, VehicleSession, Visit, Visitor, Workstation, Zone,
   ApiKey, BreakGlass, RestoreRequest,
 } from './types'
-import { hashRecord } from './hash'
+import { hashRecord, HASH_ALG } from './hash'
 import { installCampusPlans } from './floorplans'
 
 export function mulberry32(seed: number) {
@@ -552,7 +552,7 @@ export function buildSeed(now = Date.now()): { db: DBState; personas: Persona[] 
   records.sort((a, b) => a.at.localeCompare(b.at))
   let prev = 'GENESIS'
   db.audit = records.map((rec, k) => {
-    const full = { ...rec, seq: k + 1, prevHash: prev, hash: '' } as AuditRecord
+    const full = { ...rec, seq: k + 1, hashAlg: HASH_ALG, prevHash: prev, hash: '' } as AuditRecord
     full.hash = hashRecord(full)
     prev = full.hash
     return full
