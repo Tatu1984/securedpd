@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'crypto'
-import { pool, ensureSchema } from './db'
+import { pool, ensureSchema, migrate } from './db'
 import type { Occupant } from '../data/types'
 
 // Face templates and review crops. Encrypted with AES-256-GCM (SPD_BIOMETRIC_KEY) in a server-only table:
@@ -64,9 +64,9 @@ let ready = false
 async function ensure() {
   if (ready) return
   await ensureSchema()
-  await pool().query(`CREATE TABLE IF NOT EXISTS spd_biometrics (
-    id text PRIMARY KEY, employee_id text, kind text NOT NULL, data bytea NOT NULL, created_at timestamptz NOT NULL DEFAULT now())`)
-  await pool().query(`CREATE INDEX IF NOT EXISTS spd_biometrics_kind ON spd_biometrics (kind, employee_id)`)
+  await migrate(`CREATE TABLE IF NOT EXISTS spd_biometrics (
+    id text PRIMARY KEY, employee_id text, kind text NOT NULL, data bytea NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
+    CREATE INDEX IF NOT EXISTS spd_biometrics_kind ON spd_biometrics (kind, employee_id)`)
   ready = true
 }
 

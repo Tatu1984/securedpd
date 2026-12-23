@@ -1,5 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from 'crypto'
-import { pool, ensureSchema } from './db'
+import { pool, ensureSchema, migrate } from './db'
 
 // Server-only secrets: binding-code hashes, device public keys, pending sign-in requests, API-key hashes.
 // These never enter the application state that is sent to browsers.
@@ -19,7 +19,7 @@ let ready = false
 async function ensure() {
   if (ready) return
   await ensureSchema()
-  await pool().query(SCHEMA)
+  await migrate(SCHEMA)
   ready = true
 }
 
@@ -32,6 +32,16 @@ export async function putSecret<T>(kind: SecretKind, id: string, data: T, ttlSec
      ON CONFLICT (kind, id) DO UPDATE SET data = EXCLUDED.data, expires_at = EXCLUDED.expires_at`,
     [kind, id, JSON.stringify(data), ttlSeconds ? new Date(Date.now() + ttlSeconds * 1000) : null],
   )
+}
+
+/** Claims (kind, id) once: true for the first caller only, even with several servers racing. */
+export async function claimSecret<T>(kind: SecretKind, id: string, data: T, ttlSeconds?: number): Promise<boolean> {
+  await ensure()
+  const r = await pool().query(
+    `INSERT INTO spd_secrets (kind, id, data, expires_at) VALUES ($1, $2, $3::jsonb, $4) ON CONFLICT (kind, id) DO NOTHING RETURNING 1`,
+    [kind, id, JSON.stringify(data), ttlSeconds ? new Date(Date.now() + ttlSeconds * 1000) : null],
+  )
+  return (r.rowCount ?? 0) > 0
 }
 
 export async function getSecret<T>(kind: SecretKind, id: string): Promise<T | null> {

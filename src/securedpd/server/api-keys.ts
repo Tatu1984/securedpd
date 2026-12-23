@@ -8,7 +8,7 @@ import { readState } from './engine'
 
 // Hash → key id lookups are cached in memory: devices call many times a second and the database may be far
 // away. Safe, because revocation and scopes are read from the live state on every call, not from this cache.
-// The per-key rate limit is counted in memory too (one SecuredPD server per database, see ADMIN_GUIDE.md).
+// The per-key rate limit is counted in memory too, per server (see ADMIN_GUIDE.md).
 declare global {
   var __spdKeyIds: Map<string, { keyId: string; at: number }> | undefined
   var __spdKeyRate: Map<string, { n: number; until: number }> | undefined

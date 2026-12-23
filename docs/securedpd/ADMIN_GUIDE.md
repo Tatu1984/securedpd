@@ -15,8 +15,27 @@ Integrations and device APIs: [integration-api.md](integration-api.md). Status a
 | Vision service (faces, liveness, people, camera health) | `face-service/` (OpenCV YuNet + SFace, MiniFAS, YOLOX-S) | 8091 | `scripts/gate-ai.sh start` |
 | Gate image page / video gate agent | `ai-pipeline/gate_images.py` (8092) or `gate.py` (`GATE_MODE=video`) | 8092 | `scripts/gate-ai.sh start` |
 
-**One SecuredPD server process per database.** The server holds the authoritative state in memory; a second
-process against the same database would lose updates (Phase 6 removes this limit).
+**Several SecuredPD servers may share one database** (since 2026-12-23):
+- Each server keeps the state in memory. A write is accepted only if the database is still at the version that
+  server last saw (optimistic concurrency, one SQL statement). If another server wrote first, this server catches up
+  and runs the action again against the fresh state. No update is lost or doubled, and the audit chain stays linear.
+- The servers follow each other's writes through Postgres `LISTEN spd_version`, on a direct (unpooled) connection.
+  For Neon, the `-pooler` host is swapped automatically; elsewhere set `SPD_LISTEN_URL`. If notifications are
+  unavailable, the server polls the version every 3 s instead.
+- Exactly one server runs the scheduler: the one holding the advisory lock on that connection. If it stops, another
+  server takes over within about 10–30 s.
+- Schema setup takes a database lock, so servers can start together.
+- Per-key API rate limits are counted per server.
+
+Measured on 2026-12-23 with two servers on the Neon demo database:
+- 40 simultaneous door taps split across both servers: 40 recorded, no duplicate sequence numbers, the same audit head
+  on both servers, and the chain verifies.
+- The same offline events sent to both servers at once are recorded exactly once.
+- A change on one server shows on the other in 0.6–1.2 s.
+- Scheduler failover took 10 s.
+
+Throughput is bounded by the database round trip: each write is one round trip, and writes queue per server. Put the
+database in the same region as the servers.
 
 `scripts/gate-ai.sh start | stop | status | logs` manages the three AI processes (venv `.venv-gate`, logs in
 `.gate-ai/`). Models download on first use and are checksum-verified (`face-service/models.py`). Don't leave them
@@ -44,6 +63,7 @@ Never commit `.env`. Keys marked *generated* are created by `scripts/gate-ai.sh`
 | `MSG91_AUTH_KEY`, `MSG91_TEMPLATE_ID` | SMS (MSG91 Flow API; a DLT-approved template with `##title##` and `##body##`) |
 | `SPD_AUDIT_SIGNING_KEY` | ECDSA P-256 private key (PKCS#8 PEM, `\n`-escaped) that signs audit anchors. Generated into `.env` in development only; in production it must come from the key vault and is required. Keep it out of the database and its backups. |
 | `SPD_BACKUP_KEY` | 32-byte base64 key that encrypts backups (`scripts/backup`). Generated in development; keep a copy in the key vault: without it no backup can be read. |
+| `SPD_LISTEN_URL` | Direct (unpooled) Postgres URL for change notifications and the scheduler lock (default: `DATABASE_URL`, with Neon's `-pooler` host swapped for the direct one) |
 | `NEXT_DIST_DIR` | Build directory (default `.next`); the recovery drill uses `.next-drill` |
 | `DATASET_DIR` | Demo dataset folder (default `~/sparking-demo/datasets/securedpd-demo`) |
 

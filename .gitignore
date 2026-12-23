@@ -69,4 +69,4 @@ face-service/models/
 
 # Encrypted database backups (scripts/backup) never go in git
 backups/
-.next-drill/
+.next-*/

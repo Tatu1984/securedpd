@@ -33,7 +33,8 @@ Last updated: 2026-12-23
 | SMS, email, push delivery | ⬜ | notifications are in-app only |
 | Connectors: SAP, Entra ID, Intune, VMS, SSO | 🟡 | Settings → Integrations simulates test and sync |
 | Native phone app, attestation, MDM | 🟡 | mobile web app; attestation and MDM simulated |
-| Hosting, multi-instance, backups, DR | ⬜ | runs on one Mac; one server per database |
+| Multi-instance, backups, DR | ✅ | several servers per database (optimistic concurrency, LISTEN/NOTIFY, scheduler leader); encrypted backups + DR drill |
+| Hosting (Azure) | ⬜ | runs on one Mac; needs the client's Azure subscription |
 | Analytics on violations and patterns | ⬜ | |
 
 ---
@@ -217,17 +218,23 @@ Simulated activity stays in-app only.
 
 ### Phase 6: Pilot readiness
 **Goal:** safe to run at a client site.
+**Status (2026-12-23):** what needs no client input is built. Multi-instance, backups/DR, SHA-256 audit chain with
+signed anchors. Left: Azure hosting, pen test, PDF/CAD drawings, production-scale performance, legacy API removal.
 
 - Hosting on Azure (the repo has Azure DevOps pipelines): app, Postgres, storage for video and drawings.
-- Remove the one-server-per-database limit (state in Postgres with row locking, or a single writer with replicas).
-- Backups, point-in-time restore, tested disaster recovery (PLT-007).
+- ~~Remove the one-server-per-database limit~~ done: optimistic concurrency on the state version, catch-up and retry,
+  LISTEN/NOTIFY between servers, scheduler leader by advisory lock, locked schema setup, atomic claims for door events.
+- ~~Backups, tested disaster recovery (PLT-007)~~ done: `scripts/backup` (encrypted logical backup, restore, `dr-drill.sh`).
+  Point-in-time restore comes from the database service (Neon / Azure Flexible Server).
+- ~~SHA-256 audit chain and signed anchors~~ done: SHA-256 per record, chain head signed every 5 min with a key outside
+  the database, `GET /api/v1/export/audit-anchors`.
 - Security review and penetration test; dependency audit; secrets in a vault.
 - Client floor drawings: import PDF / CAD exports directly; trace the client's real buildings.
 - Performance with real volumes (thousands of people, hundreds of cameras): state payload size, audit growth.
 - Delete the legacy SParking API and its code once nothing uses it.
 - **QA:**
-  - [ ] Two app instances run against one database with no lost or doubled updates (load test).
-  - [ ] Restore last night's backup into a fresh environment and sign in: data intact, audit chain verifies.
+  - [x] Two app instances run against one database with no lost or doubled updates: 40 simultaneous taps across both → 40 records, 0 duplicate sequence numbers, same audit head, chain verifies; the same offline events sent to both → recorded once; failover of the scheduler 10 s.
+  - [x] Restore a backup into a fresh environment and sign in: `scripts/backup/dr-drill.sh` → data intact, audit chain and signed anchors verify (6 s restore + start + verify).
   - [ ] Pen-test findings closed or accepted in writing.
   - [ ] The console loads in under 3 s with production-sized data.
 

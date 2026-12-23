@@ -52,6 +52,9 @@ CREATE INDEX IF NOT EXISTS spd_audit_actor ON spd_audit (actor_id);
 CREATE INDEX IF NOT EXISTS spd_audit_entity ON spd_audit (entity_type, entity_id);
 CREATE INDEX IF NOT EXISTS spd_audit_ver ON spd_audit (ver);
 CREATE TABLE IF NOT EXISTS spd_meta (key text PRIMARY KEY, value jsonb NOT NULL);
+-- Deleted records, so other SecuredPD servers on this database can drop them too (catch-up by version).
+CREATE TABLE IF NOT EXISTS spd_tombstones (collection text NOT NULL, id text NOT NULL, ver bigint NOT NULL, PRIMARY KEY (collection, id, ver));
+CREATE INDEX IF NOT EXISTS spd_tombstones_ver ON spd_tombstones (ver);
 CREATE OR REPLACE FUNCTION spd_audit_immutable() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   RAISE EXCEPTION 'spd_audit is append-only: % is not allowed on audit records', TG_OP;
@@ -60,10 +63,18 @@ DROP TRIGGER IF EXISTS spd_audit_no_change ON spd_audit;
 CREATE TRIGGER spd_audit_no_change BEFORE UPDATE OR DELETE ON spd_audit FOR EACH ROW EXECUTE FUNCTION spd_audit_immutable();
 `
 
+/**
+ * Applies schema DDL under a database-wide lock: several SecuredPD servers starting at once would otherwise
+ * deadlock on CREATE OR REPLACE FUNCTION / DROP TRIGGER. One simple-protocol query, so BEGIN … COMMIT is atomic.
+ */
+export async function migrate(sql: string) {
+  await pool().query(`BEGIN; SELECT pg_advisory_xact_lock(hashtext('securedpd-schema')); ${sql}; COMMIT;`)
+}
+
 let schemaReady = false
 export async function ensureSchema() {
   if (schemaReady) return
-  await pool().query(SCHEMA)
+  await migrate(SCHEMA)
   schemaReady = true
 }
 
@@ -178,19 +189,33 @@ export async function seedAll(db: DBState, personas: Persona[]) {
   }
 }
 
-export async function persist(rows: { collection: string; id: string; ord: number; data: unknown }[], removed: { collection: string; id: string }[], audit: AuditRecord[], ver: number) {
-  // The usual change (an action touches a few records) is written in ONE statement: data-modifying CTEs run as a
-  // single atomic statement, so it needs one round trip to the database instead of five. Big changes (bulk
-  // imports) take the chunked transaction below.
-  if (rows.length <= 250 && audit.length <= 200 && removed.length <= 100) return persistOne(rows, removed, audit, ver)
+type Row = { collection: string; id: string; ord: number; data: unknown }
+
+/**
+ * Writes one state change, only if the database is still at `expectedVer` (optimistic concurrency: several
+ * SecuredPD servers may share one database). Returns false when another server wrote first; nothing is written
+ * then, and the caller catches up and runs its action again. A successful write notifies the other servers
+ * (NOTIFY spd_version) when it commits.
+ */
+export async function persist(rows: Row[], removed: { collection: string; id: string }[], audit: AuditRecord[], ver: number, expectedVer: number = ver - 1): Promise<boolean> {
+  // The usual change (an action touches a few records) is ONE statement: data-modifying CTEs run atomically, so it
+  // needs one round trip instead of five. Big changes (bulk imports) take the chunked transaction below.
+  if (rows.length <= 250 && audit.length <= 200 && removed.length <= 100) return persistOne(rows, removed, audit, ver, expectedVer)
   const client = await pool().connect()
   try {
     await client.query('BEGIN')
+    const cur = await client.query(`SELECT value FROM spd_meta WHERE key = 'version' FOR UPDATE`)
+    if (Number(cur.rows[0]?.value) !== expectedVer) { await client.query('ROLLBACK'); return false }
     if (rows.length) await insertRows(client, rows, ver)
-    for (const r of removed) await client.query('DELETE FROM spd_records WHERE collection = $1 AND id = $2', [r.collection, r.id])
+    for (const r of removed) {
+      await client.query('DELETE FROM spd_records WHERE collection = $1 AND id = $2', [r.collection, r.id])
+      await client.query('INSERT INTO spd_tombstones (collection, id, ver) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING', [r.collection, r.id, ver])
+    }
     if (audit.length) await insertAudit(client, audit, ver)
-    await client.query(`INSERT INTO spd_meta (key, value) VALUES ('version', $1::jsonb) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, [JSON.stringify(ver)])
+    await client.query(`UPDATE spd_meta SET value = $1::jsonb WHERE key = 'version'`, [JSON.stringify(ver)])
+    await client.query(`SELECT pg_notify('spd_version', $1)`, [String(ver)])
     await client.query('COMMIT')
+    return true
   } catch (e) {
     await client.query('ROLLBACK')
     throw e
@@ -199,24 +224,68 @@ export async function persist(rows: { collection: string; id: string; ord: numbe
   }
 }
 
-async function persistOne(rows: { collection: string; id: string; ord: number; data: unknown }[], removed: { collection: string; id: string }[], audit: AuditRecord[], ver: number) {
+async function persistOne(rows: Row[], removed: { collection: string; id: string }[], audit: AuditRecord[], ver: number, expectedVer: number): Promise<boolean> {
   const vals: unknown[] = []
   const p = (v: unknown, cast = '') => { vals.push(v); return `$${vals.length}${cast}` }
-  const ctes: string[] = []
+  // v claims the new version only if the database is still at the expected one. A concurrent writer waits on the
+  // row lock, re-checks the condition after the other commits, finds a different version and claims nothing; every
+  // other part of the statement writes only when v claimed the version.
+  const ctes = [`v AS (UPDATE spd_meta SET value = ${p(JSON.stringify(ver), '::jsonb')} WHERE key = 'version' AND value = ${p(JSON.stringify(expectedVer), '::jsonb')} RETURNING 1)`]
+  const go = 'WHERE EXISTS (SELECT 1 FROM v)'
   if (rows.length) {
     const vv = rows.map((r) => `(${p(r.collection)},${p(r.id)},${p(r.ord, '::float8')},${p(ver, '::bigint')},${p(JSON.stringify(r.data), '::jsonb')})`)
-    ctes.push(`r AS (INSERT INTO spd_records (collection, id, ord, ver, data) VALUES ${vv.join(',')} ON CONFLICT (collection, id) DO UPDATE SET ord = EXCLUDED.ord, ver = EXCLUDED.ver, data = EXCLUDED.data RETURNING 1)`)
+    ctes.push(`r AS (INSERT INTO spd_records (collection, id, ord, ver, data) SELECT * FROM (VALUES ${vv.join(',')}) x(collection, id, ord, ver, data) ${go} ON CONFLICT (collection, id) DO UPDATE SET ord = EXCLUDED.ord, ver = EXCLUDED.ver, data = EXCLUDED.data RETURNING 1)`)
   }
   if (removed.length) {
     const vv = removed.map((r) => `(${p(r.collection)},${p(r.id)})`)
-    ctes.push(`d AS (DELETE FROM spd_records WHERE (collection, id) IN (VALUES ${vv.join(',')}) RETURNING 1)`)
+    ctes.push(`d AS (DELETE FROM spd_records WHERE (collection, id) IN (VALUES ${vv.join(',')}) AND EXISTS (SELECT 1 FROM v) RETURNING collection, id)`)
+    ctes.push(`t AS (INSERT INTO spd_tombstones (collection, id, ver) SELECT x.collection, x.id, ${p(ver, '::bigint')} FROM (VALUES ${vv.join(',')}) x(collection, id) ${go} ON CONFLICT DO NOTHING RETURNING 1)`)
   }
   if (audit.length) {
     const vv = audit.map((a) => `(${p(a.seq, '::bigint')},${p(a.id)},${p(a.at, '::timestamptz')},${p(a.actor.id)},${p(a.action)},${p(a.entity.type)},${p(a.entity.id)},${p(a.ip)},${p(ver, '::bigint')},${p(a.prevHash)},${p(a.hash)},${p(JSON.stringify(a), '::jsonb')})`)
-    ctes.push(`a AS (INSERT INTO spd_audit (seq, id, at, actor_id, action, entity_type, entity_id, ip, ver, prev_hash, hash, data) VALUES ${vv.join(',')} RETURNING 1)`)
+    ctes.push(`a AS (INSERT INTO spd_audit (seq, id, at, actor_id, action, entity_type, entity_id, ip, ver, prev_hash, hash, data) SELECT * FROM (VALUES ${vv.join(',')}) x(seq, id, at, actor_id, action, entity_type, entity_id, ip, ver, prev_hash, hash, data) ${go} RETURNING 1)`)
   }
-  const meta = `INSERT INTO spd_meta (key, value) VALUES ('version', ${p(JSON.stringify(ver), '::jsonb')}) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`
-  await pool().query(ctes.length ? `WITH ${ctes.join(', ')} ${meta}` : meta, vals)
+  const r = await pool().query(`WITH ${ctes.join(', ')} SELECT (SELECT count(*) FROM v)::int AS ok, (SELECT count(*) FROM (SELECT pg_notify('spd_version', ${p(String(ver))}) FROM v) n)::int AS notified`, vals)
+  return r.rows[0].ok === 1
+}
+
+export interface Changes {
+  version: number
+  rows: { collection: string; id: string; ord: number; ver: number; data: unknown }[]
+  tombstones: { collection: string; id: string; ver: number }[]
+  audit: { seq: number; ver: number; data: AuditRecord }[]
+}
+
+/** Everything another server wrote after version `since` (and audit records after `afterSeq`). */
+export async function loadSince(since: number, afterSeq: number): Promise<Changes> {
+  const c = pool()
+  const [m, rows, tomb, audit] = await Promise.all([
+    c.query(`SELECT value FROM spd_meta WHERE key = 'version'`),
+    c.query(`SELECT collection, id, ord, ver, data FROM spd_records WHERE ver > $1 ORDER BY ver`, [since]),
+    c.query(`SELECT collection, id, ver FROM spd_tombstones WHERE ver > $1 ORDER BY ver`, [since]),
+    c.query(`SELECT seq, ver, data FROM spd_audit WHERE seq > $1 ORDER BY seq LIMIT 5000`, [afterSeq]),
+  ])
+  return {
+    version: Number(m.rows[0]?.value ?? since),
+    rows: rows.rows.map((r) => ({ collection: r.collection, id: r.id, ord: Number(r.ord), ver: Number(r.ver), data: r.data })),
+    tombstones: tomb.rows.map((r) => ({ collection: r.collection, id: r.id, ver: Number(r.ver) })),
+    audit: audit.rows.map((r) => ({ seq: Number(r.seq), ver: Number(r.ver), data: r.data as AuditRecord })),
+  }
+}
+
+/** The database's current state version (cheap; used when change notifications are unavailable). */
+export async function dbVersion(): Promise<number> {
+  const r = await pool().query(`SELECT value FROM spd_meta WHERE key = 'version'`)
+  return Number(r.rows[0]?.value ?? 0)
+}
+
+/** A direct (unpooled) connection string for LISTEN and the scheduler lock: poolers in transaction mode drop
+ *  both. SPD_LISTEN_URL overrides; for Neon the "-pooler" host is swapped for the direct one. */
+export function directUrl(): string {
+  if (process.env.SPD_LISTEN_URL) return process.env.SPD_LISTEN_URL
+  const u = new URL(process.env.DATABASE_URL ?? '')
+  u.hostname = u.hostname.replace('-pooler.', '.')
+  return u.toString()
 }
 
 /** Demonstrates the append-only guarantee: tries to edit an audit row directly in the database. */

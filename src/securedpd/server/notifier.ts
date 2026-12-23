@@ -1,6 +1,6 @@
 import { randomBytes } from 'crypto'
 import nodemailer from 'nodemailer'
-import { pool, ensureSchema } from './db'
+import { pool, ensureSchema, migrate } from './db'
 import type { DBState, Notification, Role } from '../data/types'
 import { buildReport } from '../services/ops'
 import { toCsv } from '../lib/format'
@@ -22,11 +22,11 @@ let ready = false
 async function ensure() {
   if (ready) return
   await ensureSchema()
-  await pool().query(`CREATE TABLE IF NOT EXISTS spd_outbox (
+  await migrate(`CREATE TABLE IF NOT EXISTS spd_outbox (
     id text PRIMARY KEY, created_at timestamptz NOT NULL DEFAULT now(), channel text NOT NULL, to_addr text NOT NULL, recipient text NOT NULL,
-    event text NOT NULL, subject text NOT NULL, body text NOT NULL, href text NOT NULL, status text NOT NULL, error text)`)
-  await pool().query(`CREATE INDEX IF NOT EXISTS spd_outbox_created ON spd_outbox (created_at DESC)`)
-  await pool().query(`CREATE INDEX IF NOT EXISTS spd_outbox_href ON spd_outbox (href)`)
+    event text NOT NULL, subject text NOT NULL, body text NOT NULL, href text NOT NULL, status text NOT NULL, error text);
+    CREATE INDEX IF NOT EXISTS spd_outbox_created ON spd_outbox (created_at DESC);
+    CREATE INDEX IF NOT EXISTS spd_outbox_href ON spd_outbox (href)`)
   ready = true
 }
 

@@ -7,7 +7,8 @@ import { buildSeed } from '../data/seed'
 import { installCampusPlans } from '../data/floorplans'
 import { checkAction } from './policy'
 import { buildMatrixDefaults } from '../data/seed'
-import { ensureSchema, loadAll, seedAll, persist, COLLECTIONS, AUDIT_WINDOW, type Loaded } from './db'
+import { ensureSchema, loadAll, seedAll, persist, loadSince, dbVersion, directUrl, COLLECTIONS, AUDIT_WINDOW, type Loaded } from './db'
+import { Client } from 'pg'
 import { planMessages, dispatch } from './notifier'
 // Register every action (side-effect imports).
 import '../services/people'
@@ -60,6 +61,7 @@ async function ensureLoaded() {
   mem.tombstones = []
   useStore.setState({ db: l!.db, personas: l!.personas, hydrated: true })
   await upgrade()
+  startListener()
   startScheduler()
 }
 
@@ -71,10 +73,11 @@ declare global {
 }
 /**
  * Scheduled jobs every 30 s in this server process (expiries, escalation, idle sessions, retention, reports).
- * One process owns the state: run one SecuredPD server per database. SPD_JOBS=off disables the scheduler.
+ * Several servers may share a database: only the leader runs them (see startListener). SPD_JOBS=off disables them.
  */
 function startScheduler() {
   if ((process.env.SPD_JOBS ?? '').toLowerCase() === 'off') return
+  // Several servers may share the database: only the leader (advisory lock, see startListener) runs the jobs.
   const ctx: RequestContext = { personaId: 'system:scheduler', ip: '127.0.0.1', geo: { city: 'Server', country: '—' }, deviceLabel: 'SecuredPD server', deviceId: 'server' }
   const tick = () => execute('jobs.run', [], ctx, { internal: true }).then(({ result }) => {
     const r = result as Record<string, unknown>
@@ -111,7 +114,7 @@ function startScheduler() {
       console.error('[securedpd] audit anchor failed', e)
     }
   }
-  global.__spdJobTick = () => { tick(); biometrics(); anchor() }
+  global.__spdJobTick = () => { void tryLead().then((lead) => { if (lead) { tick(); biometrics(); anchor() } }) }
   if (global.__spdJobs) return
   global.__spdJobs = setInterval(() => global.__spdJobTick?.(), 30_000)
   setTimeout(() => global.__spdJobTick?.(), 2_000)
@@ -148,7 +151,8 @@ async function upgrade() {
   if (after === before) return
   const newVer = mem.version + 1
   const delta = computeDelta(before, after, newVer)
-  await persist(delta.rows, delta.removed, delta.audit, newVer)
+  if (!(await persist(delta.rows, delta.removed, delta.audit, newVer, mem.version))) return // another server upgraded first
+  delta.commit()
   useStore.setState({ db: after })
   mem.version = newVer
   announce(newVer)
@@ -196,27 +200,146 @@ function computeDelta(before: DBState, after: DBState, newVer: number) {
   const l = mem.loaded!
   const rows: { collection: string; id: string; ord: number; data: unknown }[] = []
   const removed: { collection: string; id: string }[] = []
+  // Bookkeeping (row order, row versions, tombstones) is applied only by commit(), after the write succeeded:
+  // when another server wrote first, the attempt is thrown away and nothing here may have changed.
+  const newOrd: { k: string; id: string; ord: number }[] = []
+  const minOf = new Map<string, number>()
   for (const k of COLLECTIONS) {
     if (before[k] === after[k]) continue
     const prev = new Map((before[k] as { id: string }[]).map((r) => [r.id, r]))
     const o = l.ord.get(k) ?? { min: 0, ids: new Map() }
-    l.ord.set(k, o)
+    let min = o.min
     for (const r of after[k] as { id: string }[]) {
       if (prev.get(r.id) === r) { prev.delete(r.id); continue }
       let ord = o.ids.get(r.id)
-      if (ord === undefined) { o.min -= 1; ord = o.min; o.ids.set(r.id, ord) }
+      if (ord === undefined) { min -= 1; ord = min; newOrd.push({ k, id: r.id, ord }) }
       rows.push({ collection: k, id: r.id, ord, data: r })
       prev.delete(r.id)
     }
-    for (const id of prev.keys()) { removed.push({ collection: k, id }); o.ids.delete(id) }
+    minOf.set(k, min)
+    for (const id of prev.keys()) removed.push({ collection: k, id })
   }
   if (before.settings !== after.settings) rows.push({ collection: '__meta', id: 'settings', ord: 0, data: after.settings })
   const lastSeq = before.audit.length ? before.audit[before.audit.length - 1].seq : 0
   const audit: AuditRecord[] = after.audit.filter((a) => a.seq > lastSeq)
-  for (const r of rows) l.rowVer.set(`${r.collection}/${r.id}`, newVer)
-  for (const a of audit) l.auditVer.set(a.seq, newVer)
-  for (const r of removed) mem.tombstones.push({ ...r, ver: newVer })
-  return { rows, removed, audit }
+  const commit = () => {
+    for (const [k, min] of minOf) { const o = l.ord.get(k) ?? { min: 0, ids: new Map() }; o.min = Math.min(o.min, min); l.ord.set(k, o) }
+    for (const n of newOrd) l.ord.get(n.k)!.ids.set(n.id, n.ord)
+    for (const r of removed) l.ord.get(r.collection)?.ids.delete(r.id)
+    for (const r of rows) l.rowVer.set(`${r.collection}/${r.id}`, newVer)
+    for (const a of audit) l.auditVer.set(a.seq, newVer)
+    for (const r of removed) mem.tombstones.push({ ...r, ver: newVer })
+  }
+  return { rows, removed, audit, commit }
+}
+
+/**
+ * Applies what other SecuredPD servers wrote since this one's version (several servers may share a database).
+ * Runs inside serial(). Returns true when anything changed.
+ */
+async function catchUp(): Promise<boolean> {
+  const l = mem.loaded
+  if (!l) return false
+  const d0 = useStore.getState().db as DBState
+  const lastSeq = d0.audit.length ? d0.audit[d0.audit.length - 1].seq : 0
+  const ch = await loadSince(mem.version, lastSeq)
+  if (ch.version <= mem.version && !ch.audit.length) return false
+  const next = { ...d0 } as DBState
+  const touched = new Set<string>()
+  const byColl = new Map<string, Map<string, unknown>>()
+  const coll = (k: string) => {
+    if (!byColl.has(k)) byColl.set(k, new Map(((next as unknown as Record<string, { id: string }[]>)[k] ?? []).map((r) => [r.id, r])))
+    return byColl.get(k)!
+  }
+  for (const r of ch.rows) {
+    if (r.collection === '__meta') {
+      if (r.id === 'settings') next.settings = r.data as DBState['settings']
+      l.rowVer.set(`__meta/${r.id}`, r.ver)
+      continue
+    }
+    coll(r.collection).set(r.id, r.data)
+    touched.add(r.collection)
+    const o = l.ord.get(r.collection) ?? { min: 0, ids: new Map() }
+    o.ids.set(r.id, r.ord); o.min = Math.min(o.min, r.ord); l.ord.set(r.collection, o)
+    l.rowVer.set(`${r.collection}/${r.id}`, r.ver)
+  }
+  for (const t of ch.tombstones) {
+    // A record deleted and then written again later keeps its newer row.
+    if ((l.rowVer.get(`${t.collection}/${t.id}`) ?? 0) > t.ver) continue
+    coll(t.collection).delete(t.id)
+    touched.add(t.collection)
+    l.ord.get(t.collection)?.ids.delete(t.id)
+    mem.tombstones.push(t)
+  }
+  for (const k of touched) {
+    const o = l.ord.get(k)
+    ;(next as unknown as Record<string, unknown[]>)[k] = [...coll(k).values()].sort((a, b) => (o?.ids.get((a as { id: string }).id) ?? 0) - (o?.ids.get((b as { id: string }).id) ?? 0))
+  }
+  if (ch.audit.length) {
+    next.audit = [...d0.audit, ...ch.audit.map((a) => a.data)]
+    for (const a of ch.audit) l.auditVer.set(a.seq, a.ver)
+  }
+  useStore.setState({ db: next })
+  mem.version = Math.max(mem.version, ch.version)
+  announce(mem.version)
+  trimAudit()
+  return true
+}
+
+declare global {
+  // eslint-disable-next-line no-var
+  var __spdListener: { client: Client | null; leader: boolean; started: boolean; poll: ReturnType<typeof setInterval> | null } | undefined
+}
+const listener = (global.__spdListener ??= { client: null, leader: false, started: false, poll: null })
+/** This server runs the scheduler (one leader per database, by a Postgres advisory lock). */
+export const isLeader = () => listener.leader
+
+/**
+ * Follows writes from other servers on the same database: LISTEN spd_version on a direct connection, with a
+ * 3-second version poll as the fallback. The same connection holds the scheduler's advisory lock, so exactly one
+ * server runs scheduled jobs; if it goes away, its lock is released and another takes over within 30 seconds.
+ */
+function startListener() {
+  if (listener.started) return
+  listener.started = true
+  const follow = () => { void serial(async () => { if (mem.loaded) await catchUp() }).catch((e) => console.error('[securedpd] catch-up failed', e)) }
+  const connect = async () => {
+    try {
+      const raw = new URL(directUrl())
+      const ssl = raw.searchParams.get('sslmode') !== 'disable' && !/^(localhost|127\.)/.test(raw.hostname)
+      raw.searchParams.delete('sslmode'); raw.searchParams.delete('channel_binding')
+      const c = new Client({ connectionString: raw.toString(), ssl: ssl ? { rejectUnauthorized: true } : undefined, keepAlive: true })
+      c.on('notification', (n) => { if (Number(n.payload) > mem.version) follow() })
+      c.on('error', (e) => { console.error('[securedpd] change listener lost:', e.message); listener.client = null; listener.leader = false; setTimeout(connect, 5000) })
+      c.on('end', () => { if (listener.client === c) { listener.client = null; listener.leader = false; setTimeout(connect, 5000) } })
+      await c.connect()
+      await c.query('LISTEN spd_version')
+      listener.client = c
+      follow() // anything written while not listening
+    } catch (e) {
+      console.error('[securedpd] change listener unavailable, polling instead:', (e as Error).message)
+      setTimeout(connect, 30_000)
+    }
+  }
+  void connect()
+  // Fallback and safety net: compare versions every 3 s (one tiny query).
+  listener.poll = setInterval(() => {
+    if (listener.client) return
+    dbVersion().then((v) => { if (v > mem.version) follow() }).catch(() => {})
+  }, 3000)
+}
+
+async function tryLead(): Promise<boolean> {
+  if ((process.env.SPD_JOBS ?? '').toLowerCase() === 'off') return false
+  if (listener.leader) return true
+  const c = listener.client
+  if (!c) return false
+  try {
+    const r = await c.query(`SELECT pg_try_advisory_lock(hashtext('securedpd-scheduler')) AS ok`)
+    listener.leader = !!r.rows[0].ok
+    if (listener.leader) console.log('[securedpd] this server runs the scheduler')
+  } catch { listener.leader = false }
+  return listener.leader
 }
 
 /** A signed-in principal: a demo persona (p-…) or any employee (emp:<id>) who signed in with their phone. */
@@ -249,23 +372,36 @@ export async function execute(name: string, args: unknown[], ctx: RequestContext
         if (why) throw new PermissionError(why)
       }
     }
-    const before = snapshot()
-    setRequestContext(ctx)
+    // Optimistic concurrency: if another server on this database wrote first, catch up and run the action again
+    // against the fresh state (its permission checks and decisions included).
     let result: unknown
-    try {
-      result = await impl(...args)
-    } catch (e) {
-      useStore.setState({ db: before })
-      throw e
-    } finally {
-      setRequestContext(null)
-    }
-    const after = useStore.getState().db as DBState
-    const newVer = mem.version + 1
-    const delta = computeDelta(before, after, newVer)
-    if (delta.rows.length || delta.removed.length || delta.audit.length) {
+    let delta: ReturnType<typeof computeDelta> = { rows: [], removed: [], audit: [], commit: () => {} }
+    let before = snapshot()
+    for (let attempt = 1; ; attempt++) {
+      before = snapshot()
+      setRequestContext(ctx)
       try {
-        await persist(delta.rows, delta.removed, delta.audit, newVer)
+        result = await impl(...args)
+      } catch (e) {
+        useStore.setState({ db: before })
+        throw e
+      } finally {
+        setRequestContext(null)
+      }
+      const after = useStore.getState().db as DBState
+      const newVer = mem.version + 1
+      delta = computeDelta(before, after, newVer)
+      if (!delta.rows.length && !delta.removed.length && !delta.audit.length) break
+      let written: boolean
+      try {
+        written = await persist(delta.rows, delta.removed, delta.audit, newVer, mem.version)
+      } catch (e) {
+        useStore.setState({ db: before })
+        mem.loaded = null // reload from the database on next request
+        throw e
+      }
+      if (written) {
+        delta.commit()
         mem.version = newVer
         announce(newVer)
         trimAudit()
@@ -275,11 +411,13 @@ export async function execute(name: string, args: unknown[], ctx: RequestContext
           const msgs = planMessages(before, after)
           if (msgs.length) void dispatch(msgs).catch((err) => console.error('[securedpd] notifier', err))
         }
-      } catch (e) {
-        useStore.setState({ db: before })
-        mem.loaded = null // reload from the database on next request
-        throw e
+        break
       }
+      useStore.setState({ db: before })
+      await catchUp()
+      if (attempt >= 12) throw new ValidationError('The system is busy: please try again')
+      // Another server keeps winning the race: a short random pause spreads the retries out.
+      if (attempt >= 2) await new Promise((r) => setTimeout(r, Math.random() * 40 * attempt))
     }
     const payload: StatePayload = {
       version: mem.version,

@@ -4,7 +4,7 @@ import { execute, readState, personaOf } from '@/securedpd/server/engine'
 import { contextFor, deviceId, errorResponse } from '@/securedpd/server/http'
 import { requireSession } from '@/securedpd/server/caller'
 import { requireApiKey, requireBoundTo, storeApiKey } from '@/securedpd/server/api-keys'
-import { getSecret, putSecret } from '@/securedpd/server/secrets'
+import { getSecret, putSecret, claimSecret, deleteSecret } from '@/securedpd/server/secrets'
 import { levelOf } from '@/securedpd/server/policy'
 import { evaluateAccess } from '@/securedpd/services/access'
 import type { ApiKey, Persona } from '@/securedpd/data/types'
@@ -94,16 +94,23 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ pat
       const events = (Array.isArray(body.events) ? body.events : []).slice(0, 500).filter((e: Record<string, unknown>) => typeof e?.eventId === 'string' && typeof e?.personId === 'string' && typeof e?.at === 'string' && !Number.isNaN(Date.parse(String(e.at))))
       const fresh: { eventId: string; personId: string; at: string; allow: boolean; reason: string }[] = []
       let duplicates = 0
+      // Each event id is claimed atomically (several servers may receive the same resend at once).
       for (const e of events) {
-        const id = `${apId}:${String(e.eventId).slice(0, 64)}`
-        if (await getSecret('doorevent', id)) { duplicates++; continue }
-        fresh.push({ eventId: String(e.eventId).slice(0, 64), personId: String(e.personId), at: new Date(String(e.at)).toISOString(), allow: !!e.allow, reason: String(e.reason ?? '').slice(0, 200) })
+        const eventId = String(e.eventId).slice(0, 64)
+        const at = new Date(String(e.at)).toISOString()
+        if (!(await claimSecret('doorevent', `${apId}:${eventId}`, { at }, 90 * 86400))) { duplicates++; continue }
+        fresh.push({ eventId, personId: String(e.personId), at, allow: !!e.allow, reason: String(e.reason ?? '').slice(0, 200) })
       }
       let flagged = 0
       if (fresh.length) {
-        const { result } = await execute('access.offlineTaps', [apId, fresh], ctx, { internal: true })
-        flagged = (result as { flagged: number }).flagged
-        for (const e of fresh) await putSecret('doorevent', `${apId}:${e.eventId}`, { at: e.at }, 90 * 86400)
+        try {
+          const { result } = await execute('access.offlineTaps', [apId, fresh], ctx, { internal: true })
+          flagged = (result as { flagged: number }).flagged
+        } catch (err) {
+          // Not recorded: release the claims so the station's next resend is accepted.
+          for (const e of fresh) await deleteSecret('doorevent', `${apId}:${e.eventId}`).catch(() => {})
+          throw err
+        }
       }
       execute('ingest.keyUsed', [key.id], ctx, { internal: true }).catch(() => {})
       return NextResponse.json({ recorded: fresh.length, duplicates, flagged })

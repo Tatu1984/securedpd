@@ -8,7 +8,7 @@
 import { createPrivateKey, createPublicKey, generateKeyPairSync, sign, verify, type KeyObject } from 'crypto'
 import { promises as fs } from 'fs'
 import path from 'path'
-import { pool } from './db'
+import { pool, migrate } from './db'
 
 declare global {
   var __spdAnchorKey: { priv: KeyObject; pub: KeyObject; keyId: string } | undefined
@@ -32,7 +32,7 @@ CREATE TRIGGER spd_anchor_no_change BEFORE UPDATE OR DELETE ON spd_anchors FOR E
 let ready = false
 async function ensure() {
   if (ready) return
-  await pool().query(SCHEMA)
+  await migrate(SCHEMA)
   ready = true
 }
 
