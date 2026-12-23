@@ -162,3 +162,22 @@ Audit records after `seq`, oldest first, at most 1,000 per call. JSON:
 ## Gate cameras page (POC)
 
 Vehicles → Gate cameras (`/vehicles/gate-cameras`): instead of live video, an officer with full rights on Manual gate decisions or Vehicles & parking uploads one gate-camera image (plate) and, optionally, one driver-camera image (face) per car, or picks a demo capture / demo scenario. Server route `POST /api/v1/gate-camera/capture` (session auth) reads them with the local ALPR (`ALPR_URL`, default http://127.0.0.1:8090) and face services and runs the normal gate decision; `GET /api/v1/gate-camera/samples` serves the demo dataset (`DATASET_DIR`).
+
+## Camera snapshots (POC, Phase 2)
+
+Cameras → Snapshots (`/cameras/snapshots`, roles with full Live monitoring or Cameras & workstations).
+`POST /api/v1/camera-snapshot/analyze` (session auth) `{ cameraId, image: dataURL, credentials: number | null }`
+→ people, faces (with match), image health and the result of `ingest.cameraSnapshot`. `credentials` null = badges
+accepted at the camera's door in the last 2 minutes. `GET /api/v1/camera-snapshot/image/<snap-id>` returns an
+incident's snapshot (Incidents / Footage & evidence read; logged as a sensitive view). Face service:
+`POST /scene` (multipart `image`) → `{ people, faces, health }`.
+
+## Gate station screen (POC)
+
+`/gate-station` is the screen at the gate: an ANPR camera feed and a driver camera feed (upload a capture
+into each, or "Simulate an arrival"), and a barrier display (Welcome / Please wait / Entry refused). It is a
+device, not a console page: an officer opens it from Vehicles → Gate sessions or Gate cameras with **Open gate
+station**, which creates an API key "Gate station · <gate>" (gates:write) and passes it in the link's
+#fragment; the screen keeps it in this browser and removes it from the address bar. Revoke it in Settings →
+API keys. The station calls `POST /api/v1/gate-camera/capture` with that key and learns only the decision,
+never who matched. Every capture appears live in Vehicles → Gate sessions.

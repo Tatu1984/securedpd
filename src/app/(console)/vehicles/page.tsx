@@ -1,7 +1,7 @@
 'use client'
 
 import { useRouter, useSearchParams } from 'next/navigation'
-import { Car, CarFront, Clock, ShieldAlert, ParkingSquare, ChevronDown, Check, X, Users } from 'lucide-react'
+import { Car, CarFront, Clock, ShieldAlert, ParkingSquare, ChevronDown, Check, X, Users, MonitorSmartphone } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { useDB } from '@/securedpd/data/store'
@@ -12,6 +12,7 @@ import { simulateVehicle } from '@/securedpd/sim/engine'
 import { ago, dts } from '@/securedpd/lib/format'
 import type { VehicleSession } from '@/securedpd/data/types'
 import { toast } from 'sonner'
+import { openGateStation } from '@/securedpd/ui/gate-station'
 
 export default function GateSessions() {
   const router = useRouter()
@@ -35,6 +36,8 @@ export default function GateSessions() {
         title="Vehicle gate sessions"
         description="Every vehicle at the gate: ALPR plate read, driver and every occupant verified. A vehicle never enters just because the driver is authorised (BR-003)."
         actions={
+          <div className="flex gap-2">
+          <Button onClick={() => openGateStation('ap-g-2-1')}><MonitorSmartphone className="size-4" />Open gate station</Button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild><Button variant="outline"><CarFront className="size-4" />Simulate arrival<ChevronDown className="size-4" /></Button></DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-64 rounded-xl">
@@ -45,6 +48,7 @@ export default function GateSessions() {
               <DropdownMenuItem onSelect={() => sim('unregistered')}>Unregistered plate</DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
+          </div>
         }
       >
         <ModuleNav base="/vehicles" counts={{ '/vehicles': held.length }} />

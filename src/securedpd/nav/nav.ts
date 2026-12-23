@@ -36,7 +36,7 @@ export const NAV: NavItem[] = [
   },
   {
     href: '/cameras', label: 'Cameras', icon: Cctv, roles: [...SEC, 'auditor'], live: true, group: 'Operations',
-    children: [{ href: '/cameras', label: 'Camera wall' }, { href: '/cameras/registry', label: 'Registry' }, { href: '/cameras/health', label: 'Health' }, { href: '/cameras/clips', label: 'Clips & evidence' }],
+    children: [{ href: '/cameras', label: 'Camera wall' }, { href: '/cameras/snapshots', label: 'Snapshots' }, { href: '/cameras/registry', label: 'Registry' }, { href: '/cameras/health', label: 'Health' }, { href: '/cameras/clips', label: 'Clips & evidence' }],
   },
   { href: '/incidents', label: 'Incidents', icon: Siren, roles: [...SEC, 'department_head', 'auditor'], live: true, group: 'Operations' },
   { href: '/location', label: 'Live Location', icon: MapPinned, roles: [...SEC, 'emergency_officer', 'institution_admin'], live: true, group: 'Operations' },

@@ -2,7 +2,7 @@
 
 import * as React from 'react'
 import Link from 'next/link'
-import { Camera, CarFront, ImagePlus, Images, Loader2, ScanFace, Send, X, ExternalLink, PlayCircle } from 'lucide-react'
+import { Camera, CarFront, ImagePlus, Images, Loader2, ScanFace, Send, X, ExternalLink, PlayCircle, MonitorSmartphone } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -10,6 +10,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { useDB } from '@/securedpd/data/store'
 import { Meter, ModuleNav, PageHeader, PersonCell, Pill, StatusBadge } from '@/securedpd/ui/kit'
 import { cn } from '@/lib/utils'
+import { openGateStation } from '@/securedpd/ui/gate-station'
 
 // POC gate cameras: in production the gate camera (plate) and the driver camera (face) stream video to the gate
 // agent. For the POC the officer uploads one captured image from each, here, where the camera views would be.
@@ -98,10 +99,13 @@ export default function GateCamerasPage() {
         title="Gate cameras"
         description="Proof of concept: upload what the gate camera (number plate) and the driver camera (face) captured. SecuredPD reads the plate, matches the face against enrolled people and makes the gate decision, exactly as with live cameras."
         actions={
-          <Select value={gateId} onValueChange={setGateId}>
-            <SelectTrigger className="w-64"><SelectValue placeholder="Gate" /></SelectTrigger>
-            <SelectContent>{gates.map((g) => <SelectItem key={g.id} value={g.id}>{g.name}</SelectItem>)}</SelectContent>
-          </Select>
+          <div className="flex gap-2">
+            <Select value={gateId} onValueChange={setGateId}>
+              <SelectTrigger className="w-64"><SelectValue placeholder="Gate" /></SelectTrigger>
+              <SelectContent>{gates.map((g) => <SelectItem key={g.id} value={g.id}>{g.name}</SelectItem>)}</SelectContent>
+            </Select>
+            <Button onClick={() => openGateStation(gateId)}><MonitorSmartphone className="size-4" />Open gate station</Button>
+          </div>
         }
       >
         <ModuleNav base="/vehicles" />

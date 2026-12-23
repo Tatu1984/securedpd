@@ -6,10 +6,11 @@ import path from 'path'
 import { execute, readState, personaOf } from '@/securedpd/server/engine'
 import { contextFor, deviceId, errorResponse } from '@/securedpd/server/http'
 import { requireSession } from '@/securedpd/server/caller'
+import { requireApiKey, storeApiKey } from '@/securedpd/server/api-keys'
 import { levelOf } from '@/securedpd/server/policy'
 import { analyzeImage, fromDataUrl } from '@/securedpd/server/face-client'
 import { allTemplates, bestMatches, classifyFace, saveCapture } from '@/securedpd/server/biometrics'
-import type { Occupant, Persona } from '@/securedpd/data/types'
+import type { ApiKey, Occupant, Persona } from '@/securedpd/data/types'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -49,11 +50,31 @@ async function caller(req: NextRequest, need: 'read' | 'full') {
   return { s, me }
 }
 
+/** A gate station screen (device key with gates:write) or a signed-in officer. */
+type Who = { kind: 'station'; key: ApiKey } | { kind: 'user'; s: Awaited<ReturnType<typeof requireSession>>; me: Persona }
+async function who(req: NextRequest, need: 'read' | 'full'): Promise<Who> {
+  const h = req.headers.get('authorization') ?? ''
+  if (h.startsWith('Bearer spd_live_')) return { kind: 'station', key: await requireApiKey(req, 'gates:write') }
+  return { kind: 'user', ...(await caller(req, need)) }
+}
+
 export async function POST(req: NextRequest, { params }: { params: Promise<{ path: string[] }> }) {
   const p = (await params).path.join('/')
   try {
+    if (p === 'pair') {
+      // An officer opens a gate station screen: a device key (gates:write) for it, shown once, in the link only.
+      const { s, me } = await caller(req, 'full')
+      const body = await req.json().catch(() => ({}))
+      const gate = await readState((d) => d.accessPoints.find((a) => a.id === String(body.gateId ?? '') && (a.kind === 'barrier' || a.kind === 'gate')))
+      if (!gate) throw fail('Choose a vehicle gate', 'validation')
+      const ctx = { ...contextFor(req, s.pid, deviceId(req)), personaId: `system:gate station pairing (by ${me.name})` }
+      const { result } = await execute('ops.createApiKey', [`Gate station · ${gate.name}`, ['gates:write']], ctx, { internal: true })
+      const r = result as { secret: string; key: { id: string } }
+      await storeApiKey(r.secret, r.key.id)
+      return NextResponse.json({ secret: r.secret, gateId: gate.id, gateName: gate.name })
+    }
     if (p !== 'capture') return NextResponse.json({ error: 'Not found' }, { status: 404 })
-    const { s, me } = await caller(req, 'full')
+    const w = await who(req, 'full')
     const body = await req.json().catch(() => ({}))
     const gateId = String(body.gateId ?? '')
     const gate = await readState((d) => d.accessPoints.find((a) => a.id === gateId && (a.kind === 'barrier' || a.kind === 'gate')))
@@ -84,9 +105,16 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ pat
       await saveCapture(id, driverBuf, occupants[0].personId)
       occupants[0].captureId = id
     }
-    const ctx = { ...contextFor(req, s.pid, deviceId(req)), personaId: `system:gate camera (images uploaded by ${me.name})` }
+    const ctx = w.kind === 'station'
+      ? { ...contextFor(req, `system:integration (${w.key.name})`, null), deviceLabel: `API key ${w.key.prefix}…`, deviceId: w.key.id }
+      : { ...contextFor(req, w.s.pid, deviceId(req)), personaId: `system:gate camera (images uploaded by ${w.me.name})` }
     const { result } = await execute('vehicles.recordGateRead', [{ plate: best.text, plateConfidence: best.confidence, gateId, occupants }], ctx, { internal: true })
     const r = result as { id: string; plate: string; status: string; reasons?: string[]; bayId?: string | null; occupants: Occupant[] }
+    if (w.kind === 'station') {
+      execute('ingest.keyUsed', [w.key.id], ctx, { internal: true }).catch(() => {})
+      // A gate device learns the decision, never who matched.
+      return NextResponse.json({ sent: true, ...readings, session: { id: r.id, plate: r.plate, status: r.status, reasons: r.reasons ?? [], bay: r.bayId ?? null, driver: r.occupants[0] ? { personId: null, status: r.occupants[0].status, confidence: r.occupants[0].confidence } : null } })
+    }
     return NextResponse.json({ sent: true, ...readings, session: { id: r.id, plate: r.plate, status: r.status, reasons: r.reasons ?? [], bay: r.bayId ?? null, driver: r.occupants[0] ? { personId: r.occupants[0].personId, status: r.occupants[0].status, confidence: r.occupants[0].confidence } : null } })
   } catch (e) {
     return errorResponse(e)
@@ -97,7 +125,13 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ pat
 export async function GET(req: NextRequest, { params }: { params: Promise<{ path: string[] }> }) {
   const parts = (await params).path
   try {
-    await caller(req, 'read')
+    const w = await who(req, 'read')
+    if (parts[0] === 'station' && parts[1]) {
+      // The station's header: which gate this screen is.
+      const gate = await readState((d) => d.accessPoints.find((a) => a.id === parts[1] && (a.kind === 'barrier' || a.kind === 'gate')))
+      if (!gate) return NextResponse.json({ error: 'Unknown gate' }, { status: 404 })
+      return NextResponse.json({ gate: { id: gate.id, name: gate.name, mode: gate.mode, status: gate.status }, station: w.kind === 'station' ? w.key.name : null })
+    }
     if (parts[0] !== 'samples') return NextResponse.json({ error: 'Not found' }, { status: 404 })
     if (parts.length === 1) {
       const m = JSON.parse(await fs.readFile(path.join(DATASET, 'manifest.json'), 'utf8').catch(() => '{}'))
