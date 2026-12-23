@@ -4,10 +4,12 @@ import { Globe2, LogIn, XCircle, ShieldAlert, MapPin } from 'lucide-react'
 import { useDB } from '@/securedpd/data/store'
 import { CardTitle, Glass, Kpi, ModuleNav, PageHeader, Pill } from '@/securedpd/ui/kit'
 import { LoginsTable } from '@/securedpd/ui/identity-tables'
+import { useNow } from '@/securedpd/ui/use-now'
 
 export default function LoginActivity() {
   const logins = useDB((d) => d.logins)
-  const dayAgo = new Date(Date.now() - 86400_000).toISOString()
+  const now = useNow()
+  const dayAgo = new Date(now - 86400_000).toISOString()
   const today = logins.filter((l) => l.at > dayAgo)
   const places = Object.entries(logins.reduce<Record<string, { n: number; country: string; failed: number }>>((a, l) => { const k = `${l.geo.city}, ${l.geo.country}`; a[k] = a[k] ?? { n: 0, country: l.geo.country, failed: 0 }; a[k].n++; if (l.result === 'failed') a[k].failed++; return a }, {})).sort((a, b) => b[1].n - a[1].n)
   const max = places[0]?.[1].n ?? 1

@@ -53,6 +53,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ pat
     const cameraId = String(body.cameraId ?? '')
     const cam = await readState((d) => d.cameras.find((c) => c.id === cameraId && !c.deletedAt))
     if (!cam) throw fail('Choose a camera', 'validation')
+    // A door station's key may only send its own door's camera.
+    if (station?.accessPointId && cam.accessPointId !== station.accessPointId) throw fail('This station key is paired to a different door', 'permission')
     const credentials = body.credentials === null || body.credentials === undefined || body.credentials === '' ? await recentCredentials(cameraId) : Math.max(0, Math.min(50, Math.floor(Number(body.credentials)) || 0))
     const img = fromDataUrl(body.image)
     const scene = await analyzeScene(img.buf, img.type)
@@ -61,8 +63,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ pat
     const templates = await allTemplates()
     const faces = scene.faces.map((f) => {
       const top = bestMatches(f.embedding, templates)[0]
-      const known = top && top.confidence >= t.faceMatch
-      return { box: f.box, quality: f.quality, liveness: f.liveness, personId: known ? top.employeeId : null, confidence: top?.confidence ?? 0, identifiable: f.quality >= t.quality }
+      const identifiable = f.quality >= t.quality
+      const known = identifiable && top && top.confidence >= t.faceMatch
+      return { box: f.box, quality: f.quality, liveness: f.liveness, personId: known ? top.employeeId : null, confidence: identifiable ? top?.confidence ?? 0 : 0, identifiable }
     })
 
     const snapshotId = `snap-${randomBytes(8).toString('hex')}`

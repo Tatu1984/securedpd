@@ -41,8 +41,8 @@ export default function ReportsPage() {
   const runs = useDB((d) => d.reportRuns.filter((r) => !r.deletedAt))
   const schedules = useDB((d) => d.reportSchedules.filter((r) => !r.deletedAt))
   const [type, setType] = React.useState<string>(sp.get('type') ?? 'access')
-  const [from, setFrom] = React.useState(new Date(Date.now() - 7 * 86400_000).toISOString().slice(0, 10))
-  const [to, setTo] = React.useState(new Date().toISOString().slice(0, 10))
+  const [from, setFrom] = React.useState(() => new Date(Date.now() - 7 * 86400_000).toISOString().slice(0, 10))
+  const [to, setTo] = React.useState(() => new Date().toISOString().slice(0, 10))
   const [q, setQ] = React.useState('')
   const [rows, setRows] = React.useState<Record<string, unknown>[] | null>(null)
   const def = REPORT_TYPES.find((r) => r.type === type)!

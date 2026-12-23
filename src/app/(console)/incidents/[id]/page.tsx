@@ -16,12 +16,12 @@ import { acknowledge, comment } from '@/securedpd/services/incidents'
 import { INCIDENT_TYPES } from '@/securedpd/ui/incident-dialogs'
 import { ago, dts } from '@/securedpd/lib/format'
 import { cn } from '@/lib/utils'
+import { useNow } from '@/securedpd/ui/use-now'
 
 const KIND_ICON = { created: Siren, status: CheckCircle2, comment: MessageSquare, escalation: ArrowUpCircle, evidence: Film, assignment: UserPlus, system: ShieldAlert }
 
 function Countdown({ to }: { to: string }) {
-  const [now, setNow] = React.useState(Date.now())
-  React.useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t) }, [])
+  const now = useNow(1000)
   const ms = new Date(to).getTime() - now
   const abs = Math.abs(ms)
   const txt = `${String(Math.floor(abs / 3600000)).padStart(2, '0')}:${String(Math.floor((abs % 3600000) / 60000)).padStart(2, '0')}:${String(Math.floor((abs % 60000) / 1000)).padStart(2, '0')}`

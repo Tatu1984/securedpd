@@ -11,6 +11,7 @@ import { Kpi, ModuleNav, PageHeader } from '@/securedpd/ui/kit'
 import { AuditTable } from '@/securedpd/ui/audit-list'
 import { Button } from '@/components/ui/button'
 import { useRouter } from 'next/navigation'
+import { useNow } from '@/securedpd/ui/use-now'
 
 export default function AuditTrail() {
   const sp = useSearchParams()
@@ -33,7 +34,8 @@ export default function AuditTrail() {
     } catch (e) { toast.error('Could not load older records', { description: (e as Error).message }) } finally { setLoading(false) }
   }
   const risks = useDB((d) => d.risks.filter((r) => r.status === 'open').length)
-  const dayAgo = new Date(Date.now() - 86400_000).toISOString()
+  const now = useNow()
+  const dayAgo = new Date(now - 86400_000).toISOString()
   const recent = audit.filter((a) => a.at > dayAgo)
   return (
     <div>

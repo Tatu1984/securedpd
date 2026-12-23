@@ -12,6 +12,7 @@ import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMe
 import { Empty, Glass, RowMenu, type MenuAction } from './kit'
 import { downloadFile, toCsv } from '../lib/format'
 import { recordAudit, useDB } from '../data/store'
+import { useResetOn } from '@/securedpd/ui/use-now'
 
 export interface Column<T> {
   key: string
@@ -58,7 +59,7 @@ export function DataTable<T extends { id: string }>({
   initialQuery?: string
 }) {
   const compact = useDB((d) => d.settings.appearance.density === 'compact')
-  dense = dense || compact
+  const isDense = dense || compact
   const [q, setQ] = React.useState(initialQuery ?? '')
   const [fv, setFv] = React.useState<Record<string, string>>(initialFilters ?? {})
   const [sort, setSort] = React.useState(initialSort ?? null)
@@ -93,15 +94,13 @@ export function DataTable<T extends { id: string }>({
   const cur = Math.min(page, pages - 1)
   const slice = filtered.slice(cur * pageSize, cur * pageSize + pageSize)
   const visibleCols = columns.filter((c) => !hidden.has(c.key))
+  // Selections of rows that no longer exist are ignored (derived, not cleaned up in an effect).
   const selectedRows = rows.filter((r) => sel.has(r.id))
+  const selCount = selectedRows.length
   const allOnPage = slice.length > 0 && slice.every((r) => sel.has(r.id))
   const activeFilters = Object.entries(fv).filter(([, v]) => v && v !== '__all').length
 
-  React.useEffect(() => { setPage(0) }, [q, fv])
-  React.useEffect(() => {
-    // drop selections that no longer exist
-    setSel((s) => new Set([...s].filter((id) => rows.some((r) => r.id === id))))
-  }, [rows])
+  useResetOn(`${q}|${JSON.stringify(fv)}`, () => setPage(0))
 
   const doExport = (subset?: T[]) => {
     const data = (subset ?? filtered).map((r) => (exportRow ? exportRow(r) : (r as unknown as Record<string, unknown>)))
@@ -148,9 +147,9 @@ export function DataTable<T extends { id: string }>({
         </div>
       </div>
 
-      {bulk.length > 0 && sel.size > 0 && (
+      {bulk.length > 0 && selCount > 0 && (
         <div className="flex flex-wrap items-center gap-2 border-b bg-accent/60 px-3 py-2 text-sm">
-          <span className="font-medium">{sel.size} selected</span>
+          <span className="font-medium">{selCount} selected</span>
           <Button variant="ghost" size="sm" onClick={() => setSel(new Set())}>Clear</Button>
           <div className="ml-auto flex flex-wrap gap-2">
             {exportName && <Button size="sm" variant="outline" onClick={() => doExport(selectedRows)}><Download className="size-4" />Export selected</Button>}
@@ -197,7 +196,7 @@ export function DataTable<T extends { id: string }>({
                     <Checkbox aria-label="Select row" checked={sel.has(r.id)} onCheckedChange={(c) => setSel((s) => { const n = new Set(s); if (c) n.add(r.id); else n.delete(r.id); return n })} />
                   </td>
                 )}
-                {visibleCols.map((c) => <td key={c.key} className={cn('px-3', dense ? 'py-1.5' : 'py-2.5', c.className)}>{c.cell(r)}</td>)}
+                {visibleCols.map((c) => <td key={c.key} className={cn('px-3', isDense ? 'py-1.5' : 'py-2.5', c.className)}>{c.cell(r)}</td>)}
                 {rowActions && <td className="px-2 py-1 text-right" onClick={(e) => e.stopPropagation()}><RowMenu actions={rowActions(r)} /></td>}
               </tr>
             ))}

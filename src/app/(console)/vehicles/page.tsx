@@ -13,6 +13,7 @@ import { ago, dts } from '@/securedpd/lib/format'
 import type { VehicleSession } from '@/securedpd/data/types'
 import { toast } from 'sonner'
 import { openGateStation } from '@/securedpd/ui/gate-station'
+import { useNow } from '@/securedpd/ui/use-now'
 
 export default function GateSessions() {
   const router = useRouter()
@@ -23,7 +24,8 @@ export default function GateSessions() {
   const occupied = parking.reduce((a, p) => a + p.bays.filter((b) => b.status === 'occupied').length, 0)
   const total = parking.reduce((a, p) => a + p.bays.length, 0)
   const held = sessions.filter((s) => s.status === 'manual_review')
-  const today = sessions.filter((s) => Date.now() - new Date(s.at).getTime() < 24 * 3600_000)
+  const now = useNow()
+  const today = sessions.filter((s) => now - new Date(s.at).getTime() < 24 * 3600_000)
 
   const sim = async (k: 'ok' | 'unknown' | 'low' | 'unregistered') => {
     const s = await simulateVehicle(k)

@@ -6,7 +6,7 @@ import path from 'path'
 import { execute, readState, personaOf } from '@/securedpd/server/engine'
 import { contextFor, deviceId, errorResponse } from '@/securedpd/server/http'
 import { requireSession } from '@/securedpd/server/caller'
-import { requireApiKey, storeApiKey } from '@/securedpd/server/api-keys'
+import { requireApiKey, requireBoundTo, storeApiKey } from '@/securedpd/server/api-keys'
 import { levelOf } from '@/securedpd/server/policy'
 import { analyzeImage, fromDataUrl } from '@/securedpd/server/face-client'
 import { allTemplates, bestMatches, classifyFace, saveCapture } from '@/securedpd/server/biometrics'
@@ -68,7 +68,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ pat
       const gate = await readState((d) => d.accessPoints.find((a) => a.id === String(body.gateId ?? '') && (a.kind === 'barrier' || a.kind === 'gate')))
       if (!gate) throw fail('Choose a vehicle gate', 'validation')
       const ctx = { ...contextFor(req, s.pid, deviceId(req)), personaId: `system:gate station pairing (by ${me.name})` }
-      const { result } = await execute('ops.createApiKey', [`Gate station · ${gate.name}`, ['gates:write']], ctx, { internal: true })
+      const { result } = await execute('ops.createApiKey', [`Gate station · ${gate.name}`, ['gates:write'], gate.id], ctx, { internal: true })
       const r = result as { secret: string; key: { id: string } }
       await storeApiKey(r.secret, r.key.id)
       return NextResponse.json({ secret: r.secret, gateId: gate.id, gateName: gate.name })
@@ -77,6 +77,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ pat
     const w = await who(req, 'full')
     const body = await req.json().catch(() => ({}))
     const gateId = String(body.gateId ?? '')
+    if (w.kind === 'station') requireBoundTo(w.key, gateId)
     const gate = await readState((d) => d.accessPoints.find((a) => a.id === gateId && (a.kind === 'barrier' || a.kind === 'gate')))
     if (!gate) throw fail('Choose a vehicle gate', 'validation')
     const plateImg = fromDataUrl(body.plateImage)
@@ -127,6 +128,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ path
   try {
     const w = await who(req, 'read')
     if (parts[0] === 'station' && parts[1]) {
+      if (w.kind === 'station') requireBoundTo(w.key, parts[1])
       // The station's header: which gate this screen is.
       const gate = await readState((d) => d.accessPoints.find((a) => a.id === parts[1] && (a.kind === 'barrier' || a.kind === 'gate')))
       if (!gate) return NextResponse.json({ error: 'Unknown gate' }, { status: 404 })

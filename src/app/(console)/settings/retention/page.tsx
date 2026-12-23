@@ -9,11 +9,12 @@ import { useDB } from '@/securedpd/data/store'
 import { CardTitle, Glass, RowMenu } from '@/securedpd/ui/kit'
 import { askReason, openForm, run } from '@/securedpd/ui/dialogs'
 import { updateSettings } from '@/securedpd/services/ops'
+import { useResetOn } from '@/securedpd/ui/use-now'
 
 export default function Retention() {
   const r0 = useDB((d) => d.settings.retention)
   const [r, setR] = React.useState(r0)
-  React.useEffect(() => setR(r0), [r0])
+  useResetOn(r0, () => setR(r0))
   const dirty = JSON.stringify(r) !== JSON.stringify(r0)
   return (
     <Glass className="p-5">

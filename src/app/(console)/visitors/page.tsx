@@ -12,6 +12,7 @@ import { registerVisitDialog, visitActions, showPass } from '@/securedpd/ui/visi
 import { run } from '@/securedpd/ui/dialogs'
 import { approveVisit, checkIn, checkOut } from '@/securedpd/services/ops'
 import type { Visit } from '@/securedpd/data/types'
+import { useNow } from '@/securedpd/ui/use-now'
 
 export default function VisitorsToday() {
   const router = useRouter()
@@ -20,7 +21,8 @@ export default function VisitorsToday() {
   const visits = useDB((d) => d.visits.filter((v) => !v.deletedAt))
   const visitors = useDB((d) => d.visitors)
   const employees = useDB((d) => d.employees)
-  const today = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10)
+  const now = useNow()
+  const today = new Date(now + 5.5 * 3600_000).toISOString().slice(0, 10)
   const mine = persona.role === 'employee' || persona.role === 'reporting_manager'
   const scoped = mine ? visits.filter((v) => v.hostId === persona.employeeId) : visits
   const todays = scoped.filter((v) => v.date === today || v.status === 'checked_in')

@@ -3,7 +3,7 @@ import { createHash, generateKeyPairSync, createPrivateKey, sign } from 'crypto'
 import { execute, readState, personaOf } from '@/securedpd/server/engine'
 import { contextFor, deviceId, errorResponse } from '@/securedpd/server/http'
 import { requireSession } from '@/securedpd/server/caller'
-import { requireApiKey, storeApiKey } from '@/securedpd/server/api-keys'
+import { requireApiKey, requireBoundTo, storeApiKey } from '@/securedpd/server/api-keys'
 import { getSecret, putSecret } from '@/securedpd/server/secrets'
 import { levelOf } from '@/securedpd/server/policy'
 import { evaluateAccess } from '@/securedpd/services/access'
@@ -70,7 +70,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ pat
       const ap = await readState((d) => d.accessPoints.find((a) => a.id === String(body.accessPointId ?? '') && !a.deletedAt && (a.kind === 'door' || a.kind === 'turnstile')))
       if (!ap) throw fail('Choose a door or turnstile', 'validation')
       const ctx = { ...contextFor(req, s.pid, deviceId(req)), personaId: `system:door station pairing (by ${me.name})` }
-      const { result } = await execute('ops.createApiKey', [`Door station · ${ap.name}`, ['access:decide', 'cameras:write']], ctx, { internal: true })
+      const { result } = await execute('ops.createApiKey', [`Door station · ${ap.name}`, ['access:decide', 'cameras:write'], ap.id], ctx, { internal: true })
       const r = result as { secret: string; key: { id: string } }
       await storeApiKey(r.secret, r.key.id)
       return NextResponse.json({ secret: r.secret, accessPointId: ap.id, name: ap.name })
@@ -79,6 +79,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ pat
     const { key, ctx } = await station(req)
     const body = await req.json().catch(() => ({}))
     const apId = String(body.accessPointId ?? '')
+    requireBoundTo(key, apId)
 
     if (p === 'tap') {
       // Online: SecuredPD decides (the same rules, door mode and lockdown as everywhere else).
@@ -98,12 +99,14 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ pat
         if (await getSecret('doorevent', id)) { duplicates++; continue }
         fresh.push({ eventId: String(e.eventId).slice(0, 64), personId: String(e.personId), at: new Date(String(e.at)).toISOString(), allow: !!e.allow, reason: String(e.reason ?? '').slice(0, 200) })
       }
+      let flagged = 0
       if (fresh.length) {
-        await execute('access.offlineTaps', [apId, fresh], ctx, { internal: true })
+        const { result } = await execute('access.offlineTaps', [apId, fresh], ctx, { internal: true })
+        flagged = (result as { flagged: number }).flagged
         for (const e of fresh) await putSecret('doorevent', `${apId}:${e.eventId}`, { at: e.at }, 90 * 86400)
       }
       execute('ingest.keyUsed', [key.id], ctx, { internal: true }).catch(() => {})
-      return NextResponse.json({ recorded: fresh.length, duplicates })
+      return NextResponse.json({ recorded: fresh.length, duplicates, flagged })
     }
     return NextResponse.json({ error: 'Not found' }, { status: 404 })
   } catch (e) {
@@ -115,8 +118,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ pat
 export async function GET(req: NextRequest, { params }: { params: Promise<{ path: string[] }> }) {
   const parts = (await params).path
   try {
-    await station(req)
+    const { key } = await station(req)
     if (parts[0] !== 'state' || !parts[1]) return NextResponse.json({ error: 'Not found' }, { status: 404 })
+    requireBoundTo(key, parts[1])
     const c = await doorCache(parts[1])
     if (!c) return NextResponse.json({ error: 'Unknown door' }, { status: 404 })
     const out: Record<string, unknown> = { version: c.version, pulseAt: c.pulseAt, pulseReason: c.pulseReason }

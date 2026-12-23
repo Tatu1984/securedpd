@@ -19,7 +19,7 @@ export function pool() {
     url.searchParams.delete('channel_binding')
     url.searchParams.delete('sslmode')
     // Verify the server certificate (Neon presents a publicly trusted certificate).
-    global.__spdPool = new Pool({ connectionString: url.toString(), max: 5, ssl: useSsl ? { rejectUnauthorized: true } : undefined })
+    global.__spdPool = new Pool({ connectionString: url.toString(), max: 5, ssl: useSsl ? { rejectUnauthorized: true } : undefined, keepAlive: true, idleTimeoutMillis: 5 * 60_000 })
   }
   return global.__spdPool
 }
@@ -179,6 +179,10 @@ export async function seedAll(db: DBState, personas: Persona[]) {
 }
 
 export async function persist(rows: { collection: string; id: string; ord: number; data: unknown }[], removed: { collection: string; id: string }[], audit: AuditRecord[], ver: number) {
+  // The usual change (an action touches a few records) is written in ONE statement: data-modifying CTEs run as a
+  // single atomic statement, so it needs one round trip to the database instead of five. Big changes (bulk
+  // imports) take the chunked transaction below.
+  if (rows.length <= 250 && audit.length <= 200 && removed.length <= 100) return persistOne(rows, removed, audit, ver)
   const client = await pool().connect()
   try {
     await client.query('BEGIN')
@@ -193,6 +197,26 @@ export async function persist(rows: { collection: string; id: string; ord: numbe
   } finally {
     client.release()
   }
+}
+
+async function persistOne(rows: { collection: string; id: string; ord: number; data: unknown }[], removed: { collection: string; id: string }[], audit: AuditRecord[], ver: number) {
+  const vals: unknown[] = []
+  const p = (v: unknown, cast = '') => { vals.push(v); return `$${vals.length}${cast}` }
+  const ctes: string[] = []
+  if (rows.length) {
+    const vv = rows.map((r) => `(${p(r.collection)},${p(r.id)},${p(r.ord, '::float8')},${p(ver, '::bigint')},${p(JSON.stringify(r.data), '::jsonb')})`)
+    ctes.push(`r AS (INSERT INTO spd_records (collection, id, ord, ver, data) VALUES ${vv.join(',')} ON CONFLICT (collection, id) DO UPDATE SET ord = EXCLUDED.ord, ver = EXCLUDED.ver, data = EXCLUDED.data RETURNING 1)`)
+  }
+  if (removed.length) {
+    const vv = removed.map((r) => `(${p(r.collection)},${p(r.id)})`)
+    ctes.push(`d AS (DELETE FROM spd_records WHERE (collection, id) IN (VALUES ${vv.join(',')}) RETURNING 1)`)
+  }
+  if (audit.length) {
+    const vv = audit.map((a) => `(${p(a.seq, '::bigint')},${p(a.id)},${p(a.at, '::timestamptz')},${p(a.actor.id)},${p(a.action)},${p(a.entity.type)},${p(a.entity.id)},${p(a.ip)},${p(ver, '::bigint')},${p(a.prevHash)},${p(a.hash)},${p(JSON.stringify(a), '::jsonb')})`)
+    ctes.push(`a AS (INSERT INTO spd_audit (seq, id, at, actor_id, action, entity_type, entity_id, ip, ver, prev_hash, hash, data) VALUES ${vv.join(',')} RETURNING 1)`)
+  }
+  const meta = `INSERT INTO spd_meta (key, value) VALUES ('version', ${p(JSON.stringify(ver), '::jsonb')}) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`
+  await pool().query(ctes.length ? `WITH ${ctes.join(', ')} ${meta}` : meta, vals)
 }
 
 /** Demonstrates the append-only guarantee: tries to edit an audit row directly in the database. */

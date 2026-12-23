@@ -11,6 +11,7 @@ import { askReason, confirmDialog, run } from '@/securedpd/ui/dialogs'
 import { openAuditRecord } from '@/securedpd/ui/audit-list'
 import { deletedRecords, requestRestore, decideRestore } from '@/securedpd/services/audit-admin'
 import { ago, dts } from '@/securedpd/lib/format'
+import { useNow } from '@/securedpd/ui/use-now'
 
 type Row = ReturnType<typeof deletedRecords>[number] & { id: string }
 
@@ -20,6 +21,7 @@ export default function DeletedRecords() {
   const audit = useDB((d) => d.audit)
   const reqs = useDB((d) => d.restoreRequests)
   // recompute when audit or restore requests change
+  const now = useNow()
   const rows: Row[] = React.useMemo(() => deletedRecords().map((r) => ({ ...r, id: r.audit.id })), [audit, reqs]) // eslint-disable-line react-hooks/exhaustive-deps
   const pending = reqs.filter((r) => r.status === 'pending')
   const canDecide = ['institution_admin', 'super_admin'].includes(persona.role)
@@ -37,7 +39,7 @@ export default function DeletedRecords() {
       <div className="mb-4 grid gap-4 sm:grid-cols-3">
         <Kpi label="Deleted records" value={rows.length} icon={Trash2} tone="warn" />
         <Kpi label="Restore requests pending" value={pending.length} icon={Clock} tone="info" />
-        <Kpi label="Deleted in 24 h" value={rows.filter((r) => Date.now() - new Date(r.audit.at).getTime() < 86400_000).length} icon={Trash2} tone="danger" />
+        <Kpi label="Deleted in 24 h" value={rows.filter((r) => now - new Date(r.audit.at).getTime() < 86400_000).length} icon={Trash2} tone="danger" />
       </div>
 
       {pending.length > 0 && (

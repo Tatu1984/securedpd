@@ -535,6 +535,8 @@ export interface ApiKey extends Base {
   scopes: string[]
   lastUsed: string | null
   status: 'active' | 'revoked'
+  /** Station keys only: the one door, turnstile or gate this key may act for. */
+  accessPointId?: string
 }
 
 export interface Integration {

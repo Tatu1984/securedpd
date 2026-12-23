@@ -7,7 +7,7 @@ done. Update the **Status** line and tick the checks as phases complete.
 **Legend:** ✅ real and working · 🟡 works end to end, but on simulated input (demo data, simulated model or
 device) · ⬜ not built
 
-Last updated: 2026-12-22
+Last updated: 2026-12-23
 
 ---
 
@@ -257,4 +257,9 @@ Simulated activity stays in-app only.
 - ~~camera-tile useMemo lint error~~ fixed 2026-12-23.
 - The full state is sent on first load. That's fine for the demo campus, but too heavy at real scale (Phase 6).
 - ~~Audit trail grows in memory~~ fixed 2026-12-23: the server keeps the newest `SPD_AUDIT_WINDOW` (5000) records; older ones load from Postgres (Audit → Load older records; SIEM feed reads the archive); Integrity → Verify full archive walks the whole chain in Postgres.
+- ~~Station keys worked at any door or gate~~ fixed 2026-12-23: a door or gate station key is bound to the access point it was paired to (`accessPointId` on the key); taps, cache, sync and its door camera are refused elsewhere (403).
+- ~~Offline taps trusted as reported~~ fixed 2026-12-23: every offline "allowed" tap is checked against the rules at its time; a tap the rules refuse, an unknown credential, or a time in the future or older than 24 h is recorded but flagged, does not place the person, and raises one "Offline door decisions to check" incident per sync.
+- ~~Unidentifiable faces got a tentative name~~ fixed 2026-12-23: a face below the quality threshold is never named in the snapshot response.
+- ~~Door tap ≈ 1.6 s~~ fixed 2026-12-23: API key lookups cached in memory (revocation still checked live), the per-key rate limit counted in memory, and each change written in one atomic SQL statement (data-modifying CTEs) instead of a 5-step transaction. Tap ≈ 270 ms from Kolkata to Neon us-east-2, which is one round trip; a database in the same region as the server brings it to a few ms.
+- ~~Lint errors in SecuredPD screens~~ fixed 2026-12-23 (`useNow`, `useResetOn` in `src/securedpd/ui/use-now.ts`); the remaining lint errors are in the legacy SParking code (deleted in Phase 6).
 - Under plain `next dev` the client IP isn't verified (run `server.js` or set `SPD_TRUSTED_PROXY_HOPS`).

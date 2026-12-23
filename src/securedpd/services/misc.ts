@@ -2,6 +2,7 @@ import { action } from '../data/action'
 import { db, getActor, getRequestContext, insert, nowIso, patch, recordAudit, uid, ValidationError, PermissionError, type AuditInput } from '../data/store'
 import type { Geo, LoginEvent, Workstation } from '../data/types'
 import { evaluateAccess } from './access'
+import { raiseIncident } from './incidents'
 import { stepInside } from '../data/geometry'
 
 // UI events the browser may log (exports, sensitive views, app events). Anything else is refused.
@@ -53,16 +54,34 @@ export const tapAccess = action('access.tap', function tapAccess(personId: strin
  * the order they happened. Each is recorded once (the route drops repeats by event id); an allowed tap updates
  * presence unless a newer sighting already exists.
  */
+/** How old an offline tap may be: the cache is valid 8 h, plus slack for a long outage before sync. */
+const OFFLINE_MAX_AGE_MS = 24 * 3600_000
+const CLOCK_SKEW_MS = 5 * 60_000
+
 export const offlineTaps = action('access.offlineTaps', function offlineTaps(accessPointId: string, events: { eventId: string; personId: string; at: string; allow: boolean; reason: string }[]) {
   const d = db()
   const ap = d.accessPoints.find((a) => a.id === accessPointId)
   if (!ap) throw new ValidationError('Unknown access point')
   const z = d.zones.find((x) => x.id === ap.zoneId)
   const sorted = [...events].sort((a, b) => a.at.localeCompare(b.at))
+  const now = Date.now()
+  // The door really opened (or stayed shut), so every tap is recorded as the device decided. But the device is
+  // not trusted: each "allowed" tap is checked against the rules, and any that the rules would have refused, or
+  // with an impossible time, is flagged for Security instead of silently accepted.
+  const flagged: { name: string; personId: string; why: string }[] = []
   for (const e of sorted) {
     const name = d.employees.find((x) => x.id === e.personId)?.name ?? 'Unknown credential'
-    recordAudit({ action: e.allow ? 'ACCESS_GRANTED' : 'ACCESS_DENIED', entity: { type: 'access_point', id: ap.id, label: ap.name }, reason: `${name}: ${e.reason} · decided offline by the door controller at ${new Date(e.at).toLocaleString('en-IN')} (event ${e.eventId.slice(0, 8)})`, result: e.allow ? 'success' : 'denied', subject: { id: e.personId, name }, occurredAt: e.at })
-    if (!e.allow) continue
+    const t = new Date(e.at).getTime()
+    let why: string | null = null
+    if (t > now + CLOCK_SKEW_MS) why = 'time is in the future'
+    else if (t < now - OFFLINE_MAX_AGE_MS) why = 'older than the offline cache allows'
+    else if (e.allow) {
+      const rule = evaluateAccess(e.personId, ap.zoneId, new Date(t))
+      if (!rule.allow) why = `the rules now refuse it (${rule.reason})`
+    }
+    if (why && e.allow) flagged.push({ name, personId: e.personId, why })
+    recordAudit({ action: e.allow ? 'ACCESS_GRANTED' : 'ACCESS_DENIED', entity: { type: 'access_point', id: ap.id, label: ap.name }, reason: `${name}: ${e.reason} · decided offline by the door controller at ${new Date(e.at).toLocaleString('en-IN')} (event ${e.eventId.slice(0, 8)})${why ? ` · FLAGGED: ${why}` : ''}`, result: e.allow ? 'success' : 'denied', subject: { id: e.personId, name }, occurredAt: e.at })
+    if (!e.allow || why) continue
     const p = db().presence.find((x) => x.personId === e.personId)
     if (p && p.at > e.at) continue
     const spot = ap.pos && z?.shape?.length ? stepInside(ap.pos, z.shape, 1.2) : null
@@ -70,7 +89,12 @@ export const offlineTaps = action('access.offlineTaps', function offlineTaps(acc
     if (p) patch('presence', p.id, { zoneId: ap.zoneId, at: e.at, confidence: 'confirmed', source: 'Access point (offline)', ...pos }, { type: 'presence', silent: true })
     else insert('presence', { id: uid('pr'), createdAt: e.at, updatedAt: e.at, personId: e.personId, visitId: null, zoneId: ap.zoneId, at: e.at, confidence: 'confirmed', source: 'Access point (offline)', ...pos }, { type: 'presence', label: `Entered ${z?.name}`, action: 'PRESENCE' })
   }
-  return { recorded: sorted.length }
+  let incident: string | null = null
+  if (flagged.length) {
+    const list = flagged.slice(0, 10).map((f) => `${f.name}: ${f.why}`).join('; ')
+    incident = raiseIncident({ title: `Offline door decisions to check · ${ap.name}`, description: `${flagged.length} tap${flagged.length === 1 ? '' : 's'} opened ${ap.name} while it was offline that the current rules do not support. This can be a permission changed during the outage, or a tampered door controller. ${list}${flagged.length > 10 ? ' …' : ''}`, type: 'restricted_zone', severity: z?.classification === 'high_security' ? 'critical' : 'high', zoneId: ap.zoneId, cameraId: ap.cameraId ?? null, personIds: [...new Set(flagged.map((f) => f.personId).filter((id) => d.employees.some((x) => x.id === id)))], source: 'Door controller (offline sync)' }).id
+  }
+  return { recorded: sorted.length, flagged: flagged.length, incident }
 })
 
 function requestGeo(): Geo {

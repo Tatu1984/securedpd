@@ -341,11 +341,11 @@ export const syncIntegration = action('ops.syncIntegration', async function sync
   recordAudit({ action: 'INTEGRATION_SYNC', entity: { type: 'integration', id: kind, label: integ.name }, reason: counts[kind] ?? 'Synced' })
   return counts[kind] ?? 'Synced'
 })
-export const createApiKey = action('ops.createApiKey', function createApiKey(name: string, scopes: string[]) {
+export const createApiKey = action('ops.createApiKey', function createApiKey(name: string, scopes: string[], accessPointId?: string) {
   if (!scopes.length) throw new ValidationError('Choose at least one scope')
   const now = nowIso()
   const secret = `spd_live_${Array.from(crypto.getRandomValues(new Uint8Array(18))).map((b) => b.toString(16).padStart(2, '0')).join('')}`
-  const k: ApiKey = { id: uid('key'), createdAt: now, updatedAt: now, name, prefix: secret.slice(0, 13), scopes, lastUsed: null, status: 'active' }
+  const k: ApiKey = { id: uid('key'), createdAt: now, updatedAt: now, name, prefix: secret.slice(0, 13), scopes, lastUsed: null, status: 'active', ...(accessPointId ? { accessPointId: String(accessPointId) } : {}) }
   insert('apiKeys', k, { type: 'api_key', label: name, action: 'API_KEY_CREATED' })
   return { key: k, secret }
 })

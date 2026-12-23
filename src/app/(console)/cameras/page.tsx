@@ -10,6 +10,7 @@ import { ToggleGroup } from '@/securedpd/ui/toggle-group'
 import { CameraTile, openCameraFullscreen } from '@/securedpd/ui/camera-tile'
 import { cameraForm } from '@/securedpd/ui/camera-forms'
 import { cn } from '@/lib/utils'
+import { useResetOn } from '@/securedpd/ui/use-now'
 
 export default function CameraWall() {
   const cams = useDB((d) => d.cameras.filter((c) => !c.deletedAt))
@@ -23,7 +24,7 @@ export default function CameraWall() {
   const pages = Math.max(1, Math.ceil(filtered.length / per))
   const cur = Math.min(page, pages - 1)
   const shown = filtered.slice(cur * per, cur * per + per)
-  React.useEffect(() => setPage(0), [layout, building, kind])
+  useResetOn(`${layout}|${building}|${kind}`, () => setPage(0))
   const buildings = [...new Set(zones.map((z) => z.building))]
   return (
     <div>
