@@ -10,7 +10,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useDB, recordAudit } from '@/securedpd/data/store'
 import { DataTable } from '@/securedpd/ui/data-table'
-import { CardTitle, Glass, PageHeader, Pill, StatusBadge } from '@/securedpd/ui/kit'
+import { CardTitle, Glass, ModuleNav, PageHeader, Pill, StatusBadge } from '@/securedpd/ui/kit'
 import { askReason, openForm, run } from '@/securedpd/ui/dialogs'
 import { REPORT_TYPES, buildReport, saveReportRun, createSchedule, updateReportSchedule, deleteReportSchedule } from '@/securedpd/services/ops'
 import { ago, downloadFile, toCsv } from '@/securedpd/lib/format'
@@ -58,7 +58,7 @@ export default function ReportsPage() {
 
   return (
     <div className="space-y-4">
-      <PageHeader title="Reports" description="Generate, download and schedule reports. Every report generated or downloaded is recorded in the audit trail." actions={<Button variant="outline" onClick={() => schedForm()}><CalendarClock className="size-4" />Schedule report</Button>} />
+      <PageHeader title="Reports" description="Generate, download and schedule reports. Every report generated or downloaded is recorded in the audit trail." actions={<Button variant="outline" onClick={() => schedForm()}><CalendarClock className="size-4" />Schedule report</Button>}><ModuleNav base="/reports" /></PageHeader>
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         {REPORT_TYPES.map((r) => (
           <button key={r.type} onClick={() => { setType(r.type); setRows(null) }} className={cn('glass rounded-2xl p-4 text-left transition hover:-translate-y-0.5', type === r.type && 'ring-2 ring-primary/50')}>

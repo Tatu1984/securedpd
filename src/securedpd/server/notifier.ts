@@ -2,6 +2,8 @@ import { randomBytes } from 'crypto'
 import nodemailer from 'nodemailer'
 import { pool, ensureSchema } from './db'
 import type { DBState, Notification, Role } from '../data/types'
+import { buildReport } from '../services/ops'
+import { toCsv } from '../lib/format'
 
 // Phase 4: alerts that reach people off-screen (MOB-008). After each action the engine hands over the new
 // in-app notifications and newly approved visits; this module works out who should hear about it on which
@@ -41,7 +43,7 @@ export function eventFor(n: Pick<Notification, 'title' | 'kind'>): string | null
   const t = n.title.toLowerCase()
   if (n.kind === 'emergency') return 'Evacuation started'
   if (t.startsWith('critical incident')) return 'Critical incident'
-  if (t.startsWith('high incident')) return 'High incident'
+  if (t.startsWith('high incident') || t.startsWith('escalated:')) return 'High incident'
   if (t.startsWith('vehicle held at gate')) return 'Vehicle held at gate'
   if (t.startsWith('your visitor has arrived')) return 'Visitor arrived'
   if (t.includes('access request')) return 'Access request'
@@ -53,7 +55,7 @@ export function eventFor(n: Pick<Notification, 'title' | 'kind'>): string | null
 }
 
 interface Person { name: string; email: string; phone: string; hasApp: boolean }
-type Msg = { channel: Channel; person: Person; event: string; subject: string; body: string; href: string }
+type Msg = { channel: Channel; person: Person; event: string; subject: string; body: string; href: string; attachment?: { filename: string; content: string } }
 
 function people(d: DBState, ids: string[]): Person[] {
   return ids.map((id) => d.employees.find((e) => e.id === id && !e.deletedAt && e.status === 'active')).filter((e): e is DBState['employees'][number] => !!e)
@@ -101,6 +103,19 @@ export function planMessages(before: DBState, after: DBState): Msg[] {
     out.push({ channel: 'sms', person: p, event: 'Visitor pass', subject, body, href: `/pass/${v.id}` })
     if (visitor.email) out.push({ channel: 'email', person: p, event: 'Visitor pass', subject, body, href: `/pass/${v.id}` })
   }
+  // Scheduled reports (ADM-006): the run's CSV goes to the schedule's recipients by email.
+  const prevRuns = new Set(before.reportRuns.map((r) => r.id))
+  for (const r of after.reportRuns) {
+    if (prevRuns.has(r.id) || !r.filters.scheduleId) continue
+    const sched = after.reportSchedules.find((x) => x.id === r.filters.scheduleId)
+    if (!sched) continue
+    const rows = buildReport(sched.type, {})
+    const csv = toCsv(rows)
+    const day = r.createdAt.slice(0, 10)
+    for (const to of sched.recipients) {
+      out.push({ channel: 'email', person: { name: to, email: to, phone: '', hasApp: false }, event: 'Scheduled report', subject: `${sched.name} — ${day}`, body: `${sched.name} (${sched.frequency}): ${rows.length} rows, attached as CSV.${sched.format === 'pdf' ? ' (PDF reports are generated in the console; email carries the CSV.)' : ''}`, href: '/reports', attachment: { filename: `${sched.name.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}-${day}.csv`, content: csv } })
+    }
+  }
   return out
 }
 
@@ -119,7 +134,7 @@ async function deliver(m: Msg): Promise<{ to: string; status: OutboxStatus; erro
     if (!m.person.email) return { to: '—', status: 'failed', error: 'No email address on record' }
     if (!c.email) return { to: m.person.email, status: 'not_configured', error: 'Email (SMTP) is not configured' }
     try {
-      await mailer().sendMail({ from: process.env.SMTP_FROM ?? 'SecuredPD <no-reply@securedpd.local>', to: m.person.email, subject: m.subject, text: `${m.body}\n\n${base()}${m.href}` })
+      await mailer().sendMail({ from: process.env.SMTP_FROM ?? 'SecuredPD <no-reply@securedpd.local>', to: m.person.email, subject: m.subject, text: `${m.body}\n\n${base()}${m.href}`, ...(m.attachment ? { attachments: [{ filename: m.attachment.filename, content: m.attachment.content, contentType: 'text/csv' }] } : {}) })
       return { to: m.person.email, status: 'sent', error: null }
     } catch (e) { return { to: m.person.email, status: 'failed', error: (e as Error).message.slice(0, 200) } }
   }

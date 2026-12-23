@@ -3,6 +3,7 @@ import { action } from '../data/action'
 import { db, getActor, getRequestContext, insert, notify, nowIso, patch, recordAudit, softDelete, uid, useStore, ValidationError, PermissionError } from '../data/store'
 import type { ApiKey, Camera, Challenge, DBState, Emergency, ReportRun, ReportSchedule, Settings, Visit, Visitor, Workstation } from '../data/types'
 import { raiseIncident } from './incidents'
+import { accessRows, detectPatterns, PATTERN_LABEL } from './analytics'
 
 // ================= cameras =================
 export const createCamera = action('ops.createCamera', function createCamera(v: Omit<Camera, 'id' | 'createdAt' | 'updatedAt' | 'status' | 'uptime' | 'lastFrameAt' | 'recording'>) {
@@ -269,6 +270,7 @@ export const REPORT_TYPES = [
   { type: 'audit', name: 'Audit trail', description: 'Who did what, where and when, including deletions' },
   { type: 'presence', name: 'Occupancy', description: 'People present by zone and department' },
   { type: 'emergency', name: 'Evacuation report', description: 'Muster results and timings for each emergency' },
+  { type: 'patterns', name: 'Repeated violations & patterns', description: 'Repeat tailgating and restricted-zone entries, refused taps, off-hours access, held vehicles, returning unknown people' },
 ] as const
 
 export function buildReport(type: string, filters: { from?: string; to?: string; q?: string }): Record<string, unknown>[] {
@@ -284,8 +286,9 @@ export function buildReport(type: string, filters: { from?: string; to?: string;
     case 'devices': return d.devices.filter((x) => !x.deletedAt && match(name(x.userId))).map((x) => ({ user: name(x.userId), kind: x.kind, model: x.model, os: x.os, app: x.appVersion, mdmSerial: x.mdmSerial, imei: x.imei, attestation: x.attestation, rooted: x.rooted, status: x.status, lastSeen: x.lastSeen, lastIp: x.lastIp }))
     case 'audit': return d.audit.filter((a) => inRange(a.at) && match(`${a.actor.name} ${a.entity.label} ${a.action}`)).map((a) => ({ seq: a.seq, time: a.at, actor: a.actor.name, role: a.actor.role, action: a.action, entity: `${a.entity.type}:${a.entity.label}`, reason: a.reason, ip: a.ip, device: a.deviceLabel, site: a.site, hash: a.hash.slice(0, 16) }))
     case 'presence': return d.zones.filter((z) => !z.deletedAt).map((z) => ({ zone: z.name, building: z.building, floor: z.floor, classification: z.classification, present: d.presence.filter((p) => p.zoneId === z.id).length, capacity: z.capacity }))
-    case 'emergency': return d.emergencies.map((e) => ({ title: e.title, kind: e.kind, scope: e.scope, started: e.startedAt, closed: e.closedAt, notified: e.notified, markedSafe: Object.keys(e.safe).length, summary: e.closeNote }))
-    default: return d.vehicleSessions.slice(0, 40).flatMap((s) => s.occupants.map((o) => ({ time: s.at, point: 'Gate 2 (Vehicles)', person: name(o.personId) || 'Unidentified', decision: s.status === 'allowed' || s.status === 'manual_approved' ? 'allow' : 'deny', reason: s.reasons.join('; ') || 'OK' }))).filter((r) => match(String(r.person)))
+    case 'emergency': return d.emergencies.filter((e) => inRange(e.startedAt) && match(e.title)).map((e) => ({ title: e.title, kind: e.kind, scope: e.scope, started: e.startedAt, closed: e.closedAt, minutesOpen: e.closedAt ? Math.round((Date.parse(e.closedAt) - Date.parse(e.startedAt)) / 60000) : null, notified: e.notified, markedSafe: Object.keys(e.safe).length, notAccounted: Math.max(0, e.notified - Object.keys(e.safe).length), doorsOverridden: e.overrides.length, summary: e.closeNote }))
+    case 'patterns': return detectPatterns(d).filter((f) => inRange(f.lastAt) && match(`${f.title} ${f.subject.label}`)).map((f) => ({ severity: f.severity, pattern: PATTERN_LABEL[f.kind], subject: f.subject.label, count: f.count, first: f.firstAt, last: f.lastAt, finding: f.title, detail: f.detail, evidence: f.evidence.slice(0, 5).map((e) => e.label).join(' | ') }))
+    default: return accessRows(d).filter((r) => inRange(r.time) && match(`${r.person} ${r.point}`))
   }
 }
 export const saveReportRun = action('ops.saveReportRun', function saveReportRun(type: string, name: string, filters: Record<string, string>, rows: number, format: 'csv' | 'pdf') {

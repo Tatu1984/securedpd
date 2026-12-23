@@ -52,7 +52,7 @@ export const NAV: NavItem[] = [
       { href: '/audit/deleted', label: 'Deleted records' }, { href: '/audit/sensitive', label: 'Sensitive access' }, { href: '/audit/risk', label: 'Risk detections' }, { href: '/audit/integrity', label: 'Integrity' }, { href: '/audit/network', label: 'IP allowlist & break-glass' },
     ],
   },
-  { href: '/reports', label: 'Reports', icon: FileBarChart, roles: [...ADMIN, 'security_supervisor', 'auditor', 'dpo', 'department_head'], group: 'Governance' },
+  { href: '/reports', label: 'Reports', icon: FileBarChart, roles: [...ADMIN, 'security_supervisor', 'auditor', 'dpo', 'department_head'], group: 'Governance', children: [{ href: '/reports', label: 'Reports' }, { href: '/reports/patterns', label: 'Patterns' }] },
   {
     href: '/settings', label: 'Settings', icon: Settings, roles: ['super_admin', 'institution_admin', 'cso', 'dpo'], group: 'Governance',
     children: [

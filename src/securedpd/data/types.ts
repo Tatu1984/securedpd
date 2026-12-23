@@ -464,6 +464,10 @@ export interface AuditRecord {
   site: string
   result: 'success' | 'denied' | 'failed'
   sensitive: boolean
+  /** Who the record is about when that is not the actor (a credential tapped at a reader). Analytics use it. */
+  subject?: { id: ID; name: string }
+  /** When it happened, if earlier than `at` (an offline door decision synced later). */
+  occurredAt?: string
   prevHash: string
   hash: string
 }

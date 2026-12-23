@@ -231,12 +231,22 @@ Simulated activity stays in-app only.
   - [ ] Pen-test findings closed or accepted in writing.
   - [ ] The console loads in under 3 s with production-sized data.
 
-### Phase 7: Analytics and handover
-- Analytics on repeated violations and unusual patterns (PLT-008); report contents finalised (ADM-006).
-- User manual and admin guide updated to SecuredPD; operator training; runbook for the scheduler and services.
+### Phase 7: Analytics and handover: built 2026-12-23
+- Patterns (PLT-008): `src/securedpd/services/analytics.ts`, Reports → Patterns, and the "Repeated violations &
+  patterns" report: repeat tailgating and restricted-zone incidents per person (30 days), repeated refused taps
+  (24 h), off-hours entries (7 days, IST, from Settings → Security), vehicles repeatedly held or refused (30 days),
+  unknown people returning to a camera (7 days), first entries to high-security zones. Access records now carry a
+  structured subject (who tapped) and, for offline decisions, when it happened.
+- Report contents (ADM-006): "Access decisions" now comes from real door, reader and offline decisions plus the
+  vehicle gate (it was built from gate sessions only); evacuation report adds duration, not-accounted and door
+  overrides; scheduled reports are emailed as CSV to their recipients (Settings → Message outbox shows delivery).
+- Manuals: [USER_MANUAL.md](USER_MANUAL.md) (operators) and [ADMIN_GUIDE.md](ADMIN_GUIDE.md) (setup, configuration,
+  devices, data protection, backups, runbook). The root USER_MANUAL.md / DEVELOPER_GUIDE.md are the old SParking ones.
 - **QA:**
-  - [ ] Each report matches a hand count on a sample day.
-  - [ ] A new operator can run a gate shift from the manual alone.
+  - [x] Unit tests for every pattern rule, the IST off-hours window, the access rows and notification planning (13 tests).
+  - [x] On the demo data: 13 findings (repeat tailgating and restricted-zone entries for one employee, an unknown person returning to the Analytics Lab camera, vehicles repeatedly held from gate testing).
+  - [ ] Each report matches a hand count on a sample day (with the client's data).
+  - [ ] A new operator can run a gate shift from the manual alone (operator trial).
 
 ---
 

@@ -261,6 +261,8 @@ export interface AuditInput {
   reason?: string | null
   sensitive?: boolean
   result?: AuditRecord['result']
+  subject?: AuditRecord['subject']
+  occurredAt?: string
 }
 /** Server: appends a hash-chained record. Browser: asks the server to log a UI event (exports, views…). */
 export function recordAudit(input: AuditInput): AuditRecord {
@@ -287,6 +289,8 @@ export function recordAudit(input: AuditInput): AuditRecord {
     site: a.site,
     result: input.result ?? 'success',
     sensitive: !!input.sensitive,
+    ...(input.subject ? { subject: input.subject } : {}),
+    ...(input.occurredAt ? { occurredAt: input.occurredAt } : {}),
     prevHash: last?.hash ?? 'GENESIS',
     hash: '',
   }

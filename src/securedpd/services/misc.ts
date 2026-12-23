@@ -33,7 +33,7 @@ export const tapAccess = action('access.tap', function tapAccess(personId: strin
   const ap2 = ap.mode === 'locked' ? { allow: false, reason: 'Door is locked by Security' } : ap.mode === 'unlocked' ? { allow: true, reason: 'Door held unlocked' } : dec
   // At a reader (door station / controller) the actor is the device, so the record names who tapped.
   const who = getActor().employeeId === personId ? null : d.employees.find((x) => x.id === personId)?.name ?? 'Unknown credential'
-  recordAudit({ action: ap2.allow ? 'ACCESS_GRANTED' : 'ACCESS_DENIED', entity: { type: 'access_point', id: ap.id, label: ap.name }, reason: who ? `${who}: ${ap2.reason}` : ap2.reason, result: ap2.allow ? 'success' : 'denied' })
+  recordAudit({ action: ap2.allow ? 'ACCESS_GRANTED' : 'ACCESS_DENIED', entity: { type: 'access_point', id: ap.id, label: ap.name }, reason: who ? `${who}: ${ap2.reason}` : ap2.reason, result: ap2.allow ? 'success' : 'denied', subject: { id: personId, name: d.employees.find((x) => x.id === personId)?.name ?? 'Unknown credential' } })
   if (ap2.allow) {
     const p = d.presence.find((x) => x.personId === personId)
     // Just inside the door that was tapped: the most exact position the system ever has.
@@ -61,7 +61,7 @@ export const offlineTaps = action('access.offlineTaps', function offlineTaps(acc
   const sorted = [...events].sort((a, b) => a.at.localeCompare(b.at))
   for (const e of sorted) {
     const name = d.employees.find((x) => x.id === e.personId)?.name ?? 'Unknown credential'
-    recordAudit({ action: e.allow ? 'ACCESS_GRANTED' : 'ACCESS_DENIED', entity: { type: 'access_point', id: ap.id, label: ap.name }, reason: `${name}: ${e.reason} · decided offline by the door controller at ${new Date(e.at).toLocaleString('en-IN')} (event ${e.eventId.slice(0, 8)})`, result: e.allow ? 'success' : 'denied' })
+    recordAudit({ action: e.allow ? 'ACCESS_GRANTED' : 'ACCESS_DENIED', entity: { type: 'access_point', id: ap.id, label: ap.name }, reason: `${name}: ${e.reason} · decided offline by the door controller at ${new Date(e.at).toLocaleString('en-IN')} (event ${e.eventId.slice(0, 8)})`, result: e.allow ? 'success' : 'denied', subject: { id: e.personId, name }, occurredAt: e.at })
     if (!e.allow) continue
     const p = db().presence.find((x) => x.personId === e.personId)
     if (p && p.at > e.at) continue

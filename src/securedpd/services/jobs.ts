@@ -156,8 +156,8 @@ function runSchedules(now: number) {
     const rows = buildReport(s.type, {})
     const run: ReportRun = { id: uid('rr'), createdAt: nowIso(), updatedAt: nowIso(), type: s.type, name: s.name, filters: { scheduleId: s.id, slot: new Date(slot).toISOString() }, rows: rows.length, format: s.format, by: 'SecuredPD · scheduler' }
     insert('reportRuns', run, { type: 'report', label: s.name, action: 'REPORT_SCHEDULED_RUN', reason: `${s.frequency} at ${s.time} · ${rows.length} rows · for ${s.recipients.join(', ')}` })
-    const mail = d.settings.integrations.find((x) => x.kind === 'email')
-    notify({ title: `Scheduled report: ${s.name}`, body: `${rows.length} rows (${s.format.toUpperCase()}) ${mail?.enabled ? `queued to ${mail.name} for` : 'ready — email is not configured, so not sent to'} ${s.recipients.join(', ')}`, kind: 'system', href: '/reports', forRoles: ['institution_admin', 'cso', 'auditor'] })
+    // The server's notifier emails the CSV to the recipients (Settings → Message outbox shows each delivery).
+    notify({ title: `Scheduled report: ${s.name}`, body: `${rows.length} rows emailed as CSV to ${s.recipients.join(', ')} — see Settings → Message outbox for delivery`, kind: 'system', href: '/reports', forRoles: ['institution_admin', 'cso', 'auditor'] })
     n++
   }
   return n

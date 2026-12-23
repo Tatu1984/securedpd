@@ -1,6 +1,6 @@
 # Plan of action: SecuredPD
 
-Last updated: 2026-12-22. Detailed QA checklists per phase: [ROADMAP.md](ROADMAP.md).
+Last updated: 2026-12-23. Detailed QA checklists per phase: [ROADMAP.md](ROADMAP.md).
 
 ## Done, and how
 - UI for all 13 modules: Next.js pages under src/app/(console), shadcn + React Bits, look "C" (4405f1d).
@@ -19,19 +19,25 @@ Last updated: 2026-12-22. Detailed QA checklists per phase: [ROADMAP.md](ROADMAP
   - SecuredPD side: encrypted templates, matching, `gate-capture`, real enrolment, and review crops deleted on decision.
   - Run it with `scripts/gate-ai.sh start|stop|status`. Plate reads were 97% correct on the demo footage.
 
-## Simulated today (works end to end on demo input)
-- Passenger faces at the gate (driver only is real); liveness against real printed and screen spoofs is still to be measured.
-- CCTV people boxes, tailgating, unknown-person events (scenarios).
-- Connector tests and syncs (SAP, Entra, Intune, VMS); attestation and MDM.
+- POC built 2026-12-23, with devices as screens and images instead of video (ROADMAP.md has the QA for each):
+  - Phase 1 image mode: Vehicles → Gate cameras, the **gate station** screen (`/gate-station`), enrolment from photos,
+    demo dataset (LFW faces under made-up names, verified plate photos) loaded through new ingest endpoints.
+  - Phase 2: Cameras → Snapshots (people, faces, health via the vision service's `/scene`), tailgating, sightings,
+    snapshot evidence on incidents, muster-camera headcount.
+  - Phase 3: the **door station** (`/door-station`) with a signed offline permission cache and exactly-once sync.
+  - Phase 4: SMS / email / push dispatcher and Settings → Message outbox (email real over SMTP; SMS via MSG91 once keyed).
+  - Phase 7: Reports → Patterns, real access-decision report, scheduled reports by email, USER_MANUAL.md and ADMIN_GUIDE.md.
+  - Fixes: plate voting (113/113 on the gate footage), audit paging, phone face crop.
+
+## Still simulated or waiting on the client
+- Real hardware: gate and door cameras as video, OSDP / Wiegand panels (the stations use the same API they will).
+- SMS (MSG91 keys + DLT template), push (native app), connectors (SAP, Entra, Intune, Milestone, Sentinel push).
+- Liveness against real printed / screen spoofs (needs a person at a camera), passenger faces beyond the driver.
 
 ## Left to do, in order
-1. Finish Phase 1 QA with you at the webcam: enrol your face, drive AP 5BE 3663 through, and run the photo and screen spoof tests.
-2. Real CCTV analytics: people tracking, tailgating, unknown faces, camera health, real clips.
-3. Door hardware (OSDP/Wiegand) and offline gates with a local permission cache.
-4. Notifications (SMS, email, push) and real connectors (HRMS, SSO, MDM, VMS, SIEM push).
-5. Native phone app with attestation, NFC/BLE taps, push approvals.
-6. Pilot readiness: Azure hosting, multi-instance, backups/DR, pen test, PDF/CAD drawings, scale.
-7. Analytics on violations, final reports, manuals and training.
+1. Phase 5: native phone app (attestation, NFC/BLE taps, FCM / APNs push).
+2. Phase 6: pilot readiness: Azure hosting, multi-instance, backups/DR, SHA-256 audit anchors, pen test, PDF/CAD drawings, scale.
+3. Client-dependent QA: real cameras and panels, report hand counts, operator trial, SMS and connector credentials.
 
 ## Each phase
 - Brainstorm → design note → build → tests → QA checklist ticked in ROADMAP.md → commit and push.
