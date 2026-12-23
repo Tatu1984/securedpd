@@ -61,3 +61,8 @@ next-env.d.ts
 # Python bytecode
 __pycache__/
 *.pyc
+
+# Gate AI services (local runtime)
+.venv-gate/
+.gate-ai/
+face-service/models/
