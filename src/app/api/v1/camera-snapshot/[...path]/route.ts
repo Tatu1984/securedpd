@@ -6,6 +6,7 @@ import path from 'path'
 import { execute, readState, personaOf } from '@/securedpd/server/engine'
 import { contextFor, deviceId, errorResponse } from '@/securedpd/server/http'
 import { requireSession } from '@/securedpd/server/caller'
+import { requireApiKey } from '@/securedpd/server/api-keys'
 import { levelOf } from '@/securedpd/server/policy'
 import { analyzeScene, fromDataUrl } from '@/securedpd/server/face-client'
 import { allTemplates, bestMatches, deleteCaptures, getCapture, saveCapture } from '@/securedpd/server/biometrics'
@@ -45,7 +46,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ pat
   const p = (await params).path.join('/')
   try {
     if (p !== 'analyze') return NextResponse.json({ error: 'Not found' }, { status: 404 })
-    const { s, me } = await caller(req, ['Live monitoring', 'Cameras & workstations'], 'full')
+    // An operator in the console, or a door station with its own key (cameras:write).
+    const station = (req.headers.get('authorization') ?? '').startsWith('Bearer spd_live_') ? await requireApiKey(req, 'cameras:write') : null
+    const user = station ? null : await caller(req, ['Live monitoring', 'Cameras & workstations'], 'full')
     const body = await req.json().catch(() => ({}))
     const cameraId = String(body.cameraId ?? '')
     const cam = await readState((d) => d.cameras.find((c) => c.id === cameraId && !c.deletedAt))
@@ -64,10 +67,14 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ pat
 
     const snapshotId = `snap-${randomBytes(8).toString('hex')}`
     await saveCapture(snapshotId, img.buf)
-    const ctx = { ...contextFor(req, s.pid, deviceId(req)), personaId: `system:camera snapshot (uploaded by ${me.name})` }
+    const ctx = station
+      ? { ...contextFor(req, `system:integration (${station.name})`, null), deviceLabel: `API key ${station.prefix}…`, deviceId: station.id }
+      : { ...contextFor(req, user!.s.pid, deviceId(req)), personaId: `system:camera snapshot (uploaded by ${user!.me.name})` }
     const { result } = await execute('ingest.cameraSnapshot', [{ cameraId, people: scene.people.length, faces: faces.map((f) => ({ personId: f.personId, confidence: f.confidence, quality: f.quality })), health: { status: scene.health.status, reason: scene.health.reason }, credentials, snapshotId }], ctx, { internal: true })
     const r = result as { incidents: string[] }
     if (!r.incidents.length) await deleteCaptures([snapshotId]) // not evidence: not kept
+    // A device learns counts and the outcome, never who was recognised.
+    if (station) return NextResponse.json({ people: scene.people, faces: faces.map((f) => ({ ...f, personId: null })), health: scene.health, width: scene.width, height: scene.height, credentials, result: { ...(result as object), sightings: [] } })
     return NextResponse.json({ people: scene.people, faces, health: scene.health, width: scene.width, height: scene.height, credentials, result })
   } catch (e) {
     return errorResponse(e)
@@ -85,7 +92,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ path
       await execute('audit.logSensitiveView', ['camera_snapshot', parts[1], 'Viewed a camera snapshot attached to an incident'], contextFor(req, s.pid, deviceId(req)), { internal: true }).catch(() => {})
       return new NextResponse(new Uint8Array(jpeg), { headers: { 'content-type': 'image/jpeg', 'cache-control': 'private, no-store' } })
     }
-    await caller(req, ['Live monitoring', 'Cameras & workstations'], 'read')
+    if ((req.headers.get('authorization') ?? '').startsWith('Bearer spd_live_')) await requireApiKey(req, 'cameras:write')
+    else await caller(req, ['Live monitoring', 'Cameras & workstations'], 'read')
     if (parts[0] === 'credentials' && parts[1]) return NextResponse.json({ credentials: await recentCredentials(parts[1]) })
     if (parts[0] !== 'samples') return NextResponse.json({ error: 'Not found' }, { status: 404 })
     if (parts.length === 1) {

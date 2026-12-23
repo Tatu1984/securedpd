@@ -31,7 +31,9 @@ export const tapAccess = action('access.tap', function tapAccess(personId: strin
   const z = d.zones.find((x) => x.id === ap.zoneId)
   const dec = evaluateAccess(personId, ap.zoneId)
   const ap2 = ap.mode === 'locked' ? { allow: false, reason: 'Door is locked by Security' } : ap.mode === 'unlocked' ? { allow: true, reason: 'Door held unlocked' } : dec
-  recordAudit({ action: ap2.allow ? 'ACCESS_GRANTED' : 'ACCESS_DENIED', entity: { type: 'access_point', id: ap.id, label: ap.name }, reason: ap2.reason, result: ap2.allow ? 'success' : 'denied' })
+  // At a reader (door station / controller) the actor is the device, so the record names who tapped.
+  const who = getActor().employeeId === personId ? null : d.employees.find((x) => x.id === personId)?.name ?? 'Unknown credential'
+  recordAudit({ action: ap2.allow ? 'ACCESS_GRANTED' : 'ACCESS_DENIED', entity: { type: 'access_point', id: ap.id, label: ap.name }, reason: who ? `${who}: ${ap2.reason}` : ap2.reason, result: ap2.allow ? 'success' : 'denied' })
   if (ap2.allow) {
     const p = d.presence.find((x) => x.personId === personId)
     // Just inside the door that was tapped: the most exact position the system ever has.
@@ -44,6 +46,31 @@ export const tapAccess = action('access.tap', function tapAccess(personId: strin
     }
   }
   return { allow: ap2.allow, reason: ap2.reason, zone: z?.name ?? '' }
+})
+
+/**
+ * Taps a door controller decided on its own while the network was down (PLT-005), sent when it reconnects, in
+ * the order they happened. Each is recorded once (the route drops repeats by event id); an allowed tap updates
+ * presence unless a newer sighting already exists.
+ */
+export const offlineTaps = action('access.offlineTaps', function offlineTaps(accessPointId: string, events: { eventId: string; personId: string; at: string; allow: boolean; reason: string }[]) {
+  const d = db()
+  const ap = d.accessPoints.find((a) => a.id === accessPointId)
+  if (!ap) throw new ValidationError('Unknown access point')
+  const z = d.zones.find((x) => x.id === ap.zoneId)
+  const sorted = [...events].sort((a, b) => a.at.localeCompare(b.at))
+  for (const e of sorted) {
+    const name = d.employees.find((x) => x.id === e.personId)?.name ?? 'Unknown credential'
+    recordAudit({ action: e.allow ? 'ACCESS_GRANTED' : 'ACCESS_DENIED', entity: { type: 'access_point', id: ap.id, label: ap.name }, reason: `${name}: ${e.reason} · decided offline by the door controller at ${new Date(e.at).toLocaleString('en-IN')} (event ${e.eventId.slice(0, 8)})`, result: e.allow ? 'success' : 'denied' })
+    if (!e.allow) continue
+    const p = db().presence.find((x) => x.personId === e.personId)
+    if (p && p.at > e.at) continue
+    const spot = ap.pos && z?.shape?.length ? stepInside(ap.pos, z.shape, 1.2) : null
+    const pos = spot ? { x: spot[0], y: spot[1], accuracy: 0.8 } : { x: undefined, y: undefined, accuracy: undefined }
+    if (p) patch('presence', p.id, { zoneId: ap.zoneId, at: e.at, confidence: 'confirmed', source: 'Access point (offline)', ...pos }, { type: 'presence', silent: true })
+    else insert('presence', { id: uid('pr'), createdAt: e.at, updatedAt: e.at, personId: e.personId, visitId: null, zoneId: ap.zoneId, at: e.at, confidence: 'confirmed', source: 'Access point (offline)', ...pos }, { type: 'presence', label: `Entered ${z?.name}`, action: 'PRESENCE' })
+  }
+  return { recorded: sorted.length }
 })
 
 function requestGeo(): Geo {

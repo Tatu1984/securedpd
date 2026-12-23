@@ -158,6 +158,20 @@ audited. Muster board shows "Counted on muster cameras". Demo snapshots: `script
   - [ ] Suspend a person: their credential stops working at every door within 10 s (or at next sync offline).
   - [ ] Lockdown from the console locks the physical door; emergency override opens it and is audited.
 
+**POC mode (2026-12-23): door station instead of panels.** `/door-station` stands in for a door controller
+and reader, opened from Zones → zone → Access points → ⋮ → Open door station (its own key: access:decide +
+cameras:write). Online, SecuredPD decides each tap. It keeps a signed (ECDSA P-256, key pinned on first use),
+versioned permission cache for the door (every person's decision, door mode, zone lockdown, valid 8 h); with
+the network down it decides from the cache (fail-secure when missing, unverified or expired), queues the taps
+on the device and sends them on reconnect, in order, each once (event ids). The cache is polled every 4 s, so
+suspensions, lockdown, door modes and "Open once" reach the door within seconds. A door-camera snapshot runs
+the tailgating check against the credentials accepted there in the last 2 minutes.
+  - [x] Online: allowed and refused taps match the rules; each is in the audit trail with the person's name.
+  - [x] "Simulate network loss": 3 taps decided from the signed cache and queued; "Restore network": "3 offline taps sent"; sending the same 3 again → 0 recorded, 3 duplicates.
+  - [x] Lock from the console → the station shows "Locked by Security" within one poll; "Open once" → "Opened by Security".
+  - [x] Door camera: 1 badge tap + a 3-person snapshot → tailgating incident; the station gets counts only, no names.
+  - [ ] Real panel: OSDP v2 / Wiegand adapter calling the same tap / state / sync endpoints; target < 500 ms per tap.
+
 ### Phase 4: Notifications and real connectors
 **Goal:** alerts reach people off-screen, and the connectors in Settings are real.
 

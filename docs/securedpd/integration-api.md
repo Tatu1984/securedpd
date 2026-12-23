@@ -181,3 +181,15 @@ station**, which creates an API key "Gate station · <gate>" (gates:write) and p
 #fragment; the screen keeps it in this browser and removes it from the address bar. Revoke it in Settings →
 API keys. The station calls `POST /api/v1/gate-camera/capture` with that key and learns only the decision,
 never who matched. Every capture appears live in Vehicles → Gate sessions.
+
+## Door station / door controller (POC, Phase 3)
+
+`/door-station` (paired from Zones → Access points → ⋮ → Open door station; key "Door station · <door>" with
+`access:decide` + `cameras:write`). A real controller adapter uses the same calls:
+
+| Call | Body / reply |
+|---|---|
+| `GET /api/v1/door-station/state/<accessPointId>?v=<version>` | `{ version, pulseAt, pulseReason }` and, when the version changed, `{ payload, signature, publicKey }`: the permission cache as a JSON string, signed with ECDSA P-256 / SHA-256 (IEEE P1363 signature, base64), public key as JWK. Pin the key; refuse a cache signed by another. |
+| `POST /api/v1/door-station/tap` | `{ accessPointId, personId }` → `{ allow, reason, zone }` |
+| `POST /api/v1/door-station/sync` | `{ accessPointId, events: [{ eventId, personId, at, allow, reason }] }` (offline decisions, up to 500) → `{ recorded, duplicates }`; an event id is recorded once (90 days). |
+| `POST /api/v1/camera-snapshot/analyze` | `{ cameraId, image, credentials: null }` with the station key → counts and tailgating, no identities. |

@@ -1,7 +1,9 @@
 'use client'
 
+import { openDoorStation } from './gate-station'
+
 import type { useRouter } from 'next/navigation'
-import { Eye, Pencil, Lock, Unlock, DoorOpen, Trash2, Users, Plus, DoorClosed, RotateCcw, Siren } from 'lucide-react'
+import { Eye, Pencil, Lock, Unlock, DoorOpen, Trash2, Users, Plus, DoorClosed, RotateCcw, Siren, MonitorSmartphone } from 'lucide-react'
 import { db } from '../data/store'
 import type { AccessPoint, Zone } from '../data/types'
 import { askReason, openForm, run } from './dialogs'
@@ -70,6 +72,7 @@ export function zoneActions(z: Zone, router: ReturnType<typeof useRouter>, inDet
 
 export function accessPointActions(a: AccessPoint): MenuAction[] {
   return [
+    { label: 'Open door station', icon: MonitorSmartphone, hidden: a.kind !== 'door' && a.kind !== 'turnstile', onSelect: () => openDoorStation(a.id) },
     { label: 'Open once (pulse)…', icon: DoorOpen, onSelect: async () => { const r = await askReason({ title: `Open ${a.name}?`, description: 'Releases the lock for 5 seconds.', confirmText: 'Open now' }); if (r) run(() => pulseOpen(a.id, r), { success: `${a.name} opened` }) } },
     { label: 'Hold unlocked…', icon: Unlock, hidden: a.mode === 'unlocked', onSelect: async () => { const r = await askReason({ title: `Hold ${a.name} unlocked?`, description: 'The door stays unlocked until set back to normal. Alerts fire if left open.', confirmText: 'Hold unlocked', destructive: true }); if (r) run(() => setAccessPointMode(a.id, 'unlocked', r), { success: 'Door held unlocked', undo: () => setAccessPointMode(a.id, 'normal', 'Undo') }) } },
     { label: 'Lock (deny all)…', icon: DoorClosed, hidden: a.mode === 'locked', onSelect: async () => { const r = await askReason({ title: `Lock ${a.name}?`, description: 'Credentials are refused until set back to normal.', confirmText: 'Lock', destructive: true }); if (r) run(() => setAccessPointMode(a.id, 'locked', r), { success: 'Door locked', undo: () => setAccessPointMode(a.id, 'normal', 'Undo') }) } },
