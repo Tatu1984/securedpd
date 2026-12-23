@@ -147,3 +147,18 @@ Audit records after `seq`, oldest first, at most 1,000 per call. JSON:
 `{ "records": [...], "next": 1234, "more": true }`. Poll again with `after=next`. Each record carries `hash` and
 `prevHash`, so the receiver can check the chain: each `prevHash` equals the previous record's `hash`. With
 `format=cef` the body is one CEF line per record, and the `x-next-after` and `x-more` headers carry the cursor.
+
+## Bulk face enrolment and vehicle register
+
+| Endpoint | Scope | Body |
+|---|---|---|
+| `POST /api/v1/ingest/biometrics/enrol` | `biometrics:write` | `{ empId, consent: true, images: [base64 JPEG/PNG × 3–8] }` — same checks as camera enrolment (quality, liveness, same person, duplicate identity); returns per-photo scores |
+| `POST /api/v1/ingest/vehicles` | `vehicles:write` | `{ vehicles: [{ plate, make, model, color, kind, ownerEmpIds, status, statusReason?, validTill, schedule }] }` — upsert by plate, up to 200 |
+
+## Gate demo dataset (POC)
+
+`scripts/demo-dataset/build.py` builds 16 employees (faces from LFW, made-up names), 17 vehicles (real gate-footage plates + synthetic HSRP plates, each verified by ALPR), 4 strangers and 10 gate scenarios in `~/sparking-demo/datasets/securedpd-demo`. `scripts/demo-dataset/load.py` loads it through the endpoints above (key `SPD_DATASET_API_KEY` in .env, created on first run). The gate check page (http://127.0.0.1:8092) lists the scenarios with one-click Run.
+
+## Gate cameras page (POC)
+
+Vehicles → Gate cameras (`/vehicles/gate-cameras`): instead of live video, an officer with full rights on Manual gate decisions or Vehicles & parking uploads one gate-camera image (plate) and, optionally, one driver-camera image (face) per car, or picks a demo capture / demo scenario. Server route `POST /api/v1/gate-camera/capture` (session auth) reads them with the local ALPR (`ALPR_URL`, default http://127.0.0.1:8090) and face services and runs the normal gate decision; `GET /api/v1/gate-camera/samples` serves the demo dataset (`DATASET_DIR`).

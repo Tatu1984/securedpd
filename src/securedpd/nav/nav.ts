@@ -28,7 +28,7 @@ export const NAV: NavItem[] = [
   },
   {
     href: '/vehicles', label: 'Vehicles & Parking', icon: Car, roles: [...SEC, 'auditor'], group: 'Operations',
-    children: [{ href: '/vehicles', label: 'Gate sessions' }, { href: '/vehicles/register', label: 'Vehicle register' }, { href: '/vehicles/parking', label: 'Parking' }],
+    children: [{ href: '/vehicles', label: 'Gate sessions' }, { href: '/vehicles/gate-cameras', label: 'Gate cameras' }, { href: '/vehicles/register', label: 'Vehicle register' }, { href: '/vehicles/parking', label: 'Parking' }],
   },
   {
     href: '/zones', label: 'Zones & Access', icon: ShieldCheck, roles: [...SEC, 'department_head', 'auditor'], group: 'Operations',
