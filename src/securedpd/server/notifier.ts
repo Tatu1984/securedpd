@@ -119,7 +119,7 @@ export function planMessages(before: DBState, after: DBState): Msg[] {
   return out
 }
 
-let transport: nodemailer.Transporter | null = null
+let transport: ReturnType<typeof nodemailer.createTransport> | null = null
 function mailer() {
   if (!transport) transport = nodemailer.createTransport({ host: process.env.SMTP_HOST, port: Number(process.env.SMTP_PORT ?? 587), secure: Number(process.env.SMTP_PORT ?? 587) === 465, auth: process.env.SMTP_USER ? { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS ?? '' } : undefined })
   return transport

@@ -62,7 +62,8 @@ const nextConfig: NextConfig = {
             key: 'Content-Security-Policy',
             value: [
               "default-src 'self'",
-              "script-src 'self' 'unsafe-inline'",
+              // Development only: React's dev tooling (debug stacks) uses eval(); production builds do not.
+              `script-src 'self' 'unsafe-inline'${process.env.NODE_ENV === 'production' ? '' : " 'unsafe-eval'"}`,
               "style-src 'self' 'unsafe-inline'",
               "img-src 'self' data: blob: https://*.blob.core.windows.net https://*.s3.amazonaws.com https://res.cloudinary.com https://*.tile.openstreetmap.org https://avatars.githubusercontent.com https://*.gravatar.com",
               "font-src 'self'",

@@ -228,7 +228,9 @@ signed anchors. Left: Azure hosting, pen test, PDF/CAD drawings, production-scal
   Point-in-time restore comes from the database service (Neon / Azure Flexible Server).
 - ~~SHA-256 audit chain and signed anchors~~ done: SHA-256 per record, chain head signed every 5 min with a key outside
   the database, `GET /api/v1/export/audit-anchors`.
-- Security review and penetration test; dependency audit; secrets in a vault.
+- Security review and penetration test; secrets in a vault. ~~Dependency audit~~ done 2026-12-23: production
+  dependencies 86 → 9 known vulnerabilities (0 critical): Next 16.5.3, nodemailer 11, jsPDF 4 and in-range updates.
+  The 4 remaining high ones are inside the Prisma CLI (legacy SParking only); fixing them needs Prisma 8.
 - Client floor drawings: import PDF / CAD exports directly; trace the client's real buildings.
 - Performance with real volumes (thousands of people, hundreds of cameras): state payload size, audit growth.
 - Delete the legacy SParking API and its code once nothing uses it.
