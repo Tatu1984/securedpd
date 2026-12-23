@@ -8,6 +8,7 @@ import { installCampusPlans } from '../data/floorplans'
 import { checkAction } from './policy'
 import { buildMatrixDefaults } from '../data/seed'
 import { ensureSchema, loadAll, seedAll, persist, COLLECTIONS, AUDIT_WINDOW, type Loaded } from './db'
+import { planMessages, dispatch } from './notifier'
 // Register every action (side-effect imports).
 import '../services/people'
 import '../services/access'
@@ -255,6 +256,12 @@ export async function execute(name: string, args: unknown[], ctx: RequestContext
         mem.version = newVer
         announce(newVer)
         trimAudit()
+        // Off-screen alerts (SMS, email, push) for new notifications and approved visits. Simulated background
+        // activity stays in-app only, so the outbox shows real events.
+        if (!ctx.personaId.startsWith('system:simulation')) {
+          const msgs = planMessages(before, after)
+          if (msgs.length) void dispatch(msgs).catch((err) => console.error('[securedpd] notifier', err))
+        }
       } catch (e) {
         useStore.setState({ db: before })
         mem.loaded = null // reload from the database on next request

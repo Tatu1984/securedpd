@@ -85,6 +85,7 @@ export default function MusterBoard() {
           </div>
         </Glass>
         <div className="space-y-4">
+          <AlertDelivery href={`/emergency/${e.id}`} />
           <MusterCameras cameras={cameras} zones={zones} musterPoints={e.musterPoints} since={e.startedAt} marked={safeCount} />
           <Glass className="p-4">
             <CardTitle>By floor</CardTitle>
@@ -127,6 +128,34 @@ function MusterCameras({ cameras, zones, musterPoints, since, marked }: { camera
           <span>{c.name}</span><span className="text-muted-foreground">{fresh(c) ? `${c.peopleCount} · ${ago(c.peopleCountAt!)}` : c.status === 'offline' ? 'offline' : 'no count yet'}</span>
         </Link>
       ))}</div>
+    </Glass>
+  )
+}
+
+/** How the evacuation alert went out: SMS / email / push counts and failures (refreshes every 5 s). */
+function AlertDelivery({ href }: { href: string }) {
+  const [rows, setRows] = React.useState<{ channel: string; status: string; n: number }[] | null>(null)
+  React.useEffect(() => {
+    let stop = false
+    const load = () => fetch(`/api/v1/outbox/summary?href=${encodeURIComponent(href)}`).then((r) => (r.ok ? r.json() : null)).then((b) => { if (!stop && b) setRows(b.summary) }).catch(() => {})
+    load()
+    const t = setInterval(load, 5000)
+    return () => { stop = true; clearInterval(t) }
+  }, [href])
+  if (!rows) return null
+  const by = (ch: string) => rows.filter((r) => r.channel === ch)
+  const n = (ch: string, st?: string) => by(ch).filter((r) => !st || r.status === st).reduce((a, r) => a + r.n, 0)
+  return (
+    <Glass className="p-4">
+      <CardTitle icon={Megaphone}>Alert delivery</CardTitle>
+      {!rows.length ? <p className="text-sm text-muted-foreground">No off-screen alerts recorded for this emergency.</p> : (
+        <div className="space-y-1.5 text-xs">
+          {(['sms', 'push', 'email'] as const).map((ch) => n(ch) > 0 && (
+            <div key={ch} className="flex justify-between"><span className="font-medium uppercase">{ch}</span><span className="text-muted-foreground">{n(ch, 'sent') + n(ch, 'delivered_in_app')} delivered{n(ch, 'failed') ? ` · ${n(ch, 'failed')} failed` : ''}{n(ch, 'not_configured') ? ` · ${n(ch, 'not_configured')} not sent (provider not configured)` : ''}</span></div>
+          ))}
+          <Link href="/settings/outbox?status=failed" className="text-primary hover:underline">See failed deliveries</Link>
+        </div>
+      )}
     </Glass>
   )
 }

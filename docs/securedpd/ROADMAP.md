@@ -187,6 +187,21 @@ the tailgating check against the credentials accepted there in the last 2 minute
   - [ ] An HRMS leaver is terminated and their phone revoked at the next sync.
   - [ ] Settings → Integrations shows real test results; a wrong password shows the provider's error.
 
+**POC mode (2026-12-23): notifications with a message outbox.** After every action a dispatcher
+(`src/securedpd/server/notifier.ts`) routes new alerts by Settings → Notifications (event × push / email / SMS):
+evacuations to everyone on site, visitor arrivals to the host, incidents / held vehicles / security events to
+the roles on the alert, and an approved visitor's pass by SMS and email. Email is real over SMTP (`SMTP_HOST`,
+`SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`); SMS is MSG91 Flow (`MSG91_AUTH_KEY`, `MSG91_TEMPLATE_ID`);
+push goes to the SecuredPD app inbox until the native app brings FCM / APNs. An unconfigured channel is recorded
+as "not sent — provider not configured", never as delivered. Every message is kept server-side (spd_outbox) and
+shown in Settings → Message outbox (with a test send); the muster board shows the evacuation's delivery counts.
+Simulated activity stays in-app only.
+  - [x] Visitor approved → pass by email (sent) and SMS (not configured); critical incident → push / email / SMS to the roles on the alert.
+  - [x] Evacuation drill: 327 messages to 109 people on site in 18 s; failures listed (11 with no phone number / no bound phone).
+  - [x] Email verified end to end through nodemailer against a local SMTP server.
+  - [ ] Real SMS: add MSG91 keys and a DLT-approved template; real push: FCM / APNs with the native app (Phase 5).
+  - [ ] HRMS (SAP SuccessFactors), Entra ID / LDAP, Intune, Milestone, Sentinel push: need the client's credentials.
+
 ### Phase 5: Phone app
 **Goal:** a real SecuredPD app on phones.
 
