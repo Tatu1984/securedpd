@@ -9,6 +9,7 @@ For devices and connected systems: ALPR gates, door controllers, cameras / VMS, 
    | Service | Scope | Where the key goes |
    |---|---|---|
    | AI pipeline (`ai-pipeline/`) | `cameras:write` | `SPD_API_KEY` |
+   | Gate agent (`ai-pipeline/gate.py`) | `gates:write` | `SPD_GATE_API_KEY` |
    | MQTT translator, feature-matching (`metro-integration/`) | `cameras:write` | `SPD_API_KEY` |
    | Node-RED (`metro-integration/node-red`) | `cameras:read` + `cameras:write` | env `SPD_API_KEY` (sent as `x-api-key`) |
    | Edge agent (`edge-agent/`) | `video:write` | `apiKey:` in its config (or a camera's `token:`) |
@@ -43,7 +44,7 @@ Revoking a key takes effect on the next call. Each key is limited to 1,200 reque
 
 | Scope | Allows |
 |---|---|
-| `gates:write` | `POST /api/v1/ingest/gate-read` |
+| `gates:write` | `POST /api/v1/ingest/gate-read`, `POST /api/v1/ingest/gate-capture` |
 | `access:decide` | `POST /api/v1/ingest/door-decision` |
 | `cameras:write` | `POST /api/v1/ingest/detection`, `POST /api/v1/ingest/face-sighting`, `POST /api/v1/ingest/camera-health` |
 | `video:write` | `PUT/POST/DELETE /api/v1/ingest/video/<cameraId>/<file>` (edge agent) |
@@ -63,6 +64,21 @@ Errors: `401` missing, unknown or revoked key · `403` missing scope or rate lim
   "occupants": [{ "seat": "driver", "personId": "emp-011", "visitId": null, "confidence": 0.94, "quality": 0.9, "status": "verified" }] }
 ```
 Returns the vehicle session with the decision (`allowed`, `manual_review`, `denied`), the reasons and any bay assigned.
+
+### `POST /api/v1/ingest/gate-capture`: a car at the gate, with real faces
+```json
+{ "gateId": "ap-g-2-1", "plate": { "text": "AP5BE3663", "confidence": 0.93 },
+  "faces": [{ "seat": "driver", "embedding": [128 numbers], "quality": 0.91, "liveness": 0.97, "crop": "<base64 JPEG, optional>" }] }
+```
+What the gate agent sends. `embedding` is a SFace face embedding from the face service. SecuredPD matches it
+against its encrypted enrolled templates and classifies each face:
+- **verified:** match at or above the face-match threshold, with quality and liveness passing.
+- **low confidence:** matched, but liveness or quality failed (the reason is shown), or only a weak resemblance.
+- **unknown:** no match.
+
+Then the usual gate decision runs. Send `crop` (112×112 JPEG) only for faces that are not clearly good; it is
+kept encrypted for the officer's review and deleted when they decide, or after 30 days. The response gives
+`{ sessionId, plate, status, reasons, bay }`. It never says who matched.
 
 ### `POST /api/v1/ingest/door-decision`: should this door open for this person?
 ```json

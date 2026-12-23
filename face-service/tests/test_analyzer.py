@@ -22,3 +22,10 @@ def test_quality_prefers_sharp_large_frontal_faces():
     turned = np.array([[50, 60], [110, 60], [108, 90], [60, 120], [100, 120]], float)
     assert quality_score(sharp, 160, frontal) > quality_score(flat, 40, frontal)
     assert quality_score(sharp, 160, frontal) > quality_score(sharp, 160, turned)
+
+
+def test_quality_is_a_plain_float():
+    """numpy scalars break the JSON response."""
+    lm = np.array([[50, 60], [110, 60], [80, 90], [60, 120], [100, 120]], np.float32)
+    q = quality_score(np.zeros((40, 40, 3), np.uint8), np.float32(160), lm)
+    assert type(q) is float

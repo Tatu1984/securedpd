@@ -24,8 +24,8 @@ Last updated: 2026-12-22
 | Integration API: keys, ingest, HRMS, SIEM, video, metrics | ✅ | 0d5eb45, 978957c |
 | Live push (SSE) | ✅ | 0d0e081 |
 | Vehicle detection (YOLO) from camera streams | ✅ | ai-pipeline → `/api/v1/ingest/detection` |
-| Number-plate reading at the gate | 🟡 | ALPR service exists; the gate flow uses simulated plates |
-| Driver and occupant face match, liveness | 🟡 | simulated scores |
+| Number-plate reading at the gate | ✅ | gate agent → ALPR service → `gate-capture`; 110/113 correct reads on the demo footage |
+| Driver face enrolment, match, liveness | ✅ | face service + encrypted templates; driver only (passengers in Phase 2); liveness vs real spoofs still to measure |
 | People detection, tailgating, unknown person on CCTV | 🟡 | simulated boxes and scenarios |
 | Live video in the console | ✅ | edge agent → `/api/v1/media`; tested on a test stream |
 | Door and gate controllers (OSDP / Wiegand) | ⬜ | `door-decision` API ready; no hardware adapter |
@@ -81,7 +81,8 @@ Run these on every release. They are the regression suite until automated E2E te
 
 ## Remaining phases
 
-### Phase 1: AI at the gate (real plates, faces, liveness) ← next
+### Phase 1: AI at the gate (real plates, faces, liveness): built 2026-12-23
+**Status:** built and tested (`scripts/gate-ai.sh start`). Two checks need a person at the webcam (marked below).
 **Goal:** a car at the gate is decided by real models: the plate read from the camera, the driver and
 occupants matched against enrolled faces, liveness checked, unknown or low-quality faces sent to manual review.
 
@@ -94,13 +95,16 @@ occupants matched against enrolled faces, liveness checked, unknown or low-quali
 - **Stories:** VEH-001…006, VEH-009, IAM-001, IAM-004, IAM-006, PLT-002 (and PLT-006 consent, already recorded).
 - **Depends on:** a gate camera, or recorded gate footage with drivers visible; consent to enrol test faces.
 - **QA:**
-  - [ ] An enrolled person drives in: plate read and driver verified → allowed, bay assigned. Pipeline to decision in under 3 s.
-  - [ ] An unregistered plate goes to review ("not registered").
-  - [ ] An unknown passenger goes to manual review; the officer approves or refuses on the phone; audited.
-  - [ ] A photo or screen held up to the camera fails liveness → review.
-  - [ ] A dark or partial face is flagged low quality (VEH-004).
-  - [ ] Face templates never appear in any browser payload; deleting biometrics removes them.
-  - [ ] Plate accuracy and face match rates measured on a labelled clip set and written into this file.
+  - [x] Enrolled face + registered plate → allowed (tested with a sample face through the API; capture to decision ≈ 1.8 s on the dev server).
+  - [ ] **Needs you:** enrol your own face (People → Sudipto Mitra → re-enrol, camera on), register AP 5BE 3663 to yourself, run `scripts/gate-ai.sh start` and sit at the webcam → allowed.
+  - [x] An unregistered plate → "Plate not in the authorised vehicle register".
+  - [x] An unknown driver → manual review with an encrypted face crop. The officer (CSO) reveals it (audited) and decides; the crop is then deleted (404).
+  - [x] A face that fails liveness → review, reason "liveness failed: possible photo or screen" (tested with a low liveness score).
+  - [ ] **Needs you:** hold a printed photo and a phone screen up to the webcam, 10 tries each; record how many are caught.
+  - [x] Low-quality face → review "Partial or poorly lit face" (unit-tested).
+  - [x] No face template or embedding value appears in browser state. Deleting biometrics removes the templates. The same face for a second person is refused as a duplicate.
+  - [x] Plate accuracy on `gate.mp4` (5 plates, looped): **110 of 113 accepted reads correct (97%)**. All 3 errors read KL 47 F 7878 as …7876.
+  - [x] Face service on this Mac: about 46 ms per photo. A sample face matched its mirror image at cosine 0.96 (threshold 0.363).
 
 ### Phase 2: Real CCTV analytics
 **Goal:** the camera wall shows real detections; incidents come from real video.
@@ -188,6 +192,9 @@ occupants matched against enrolled faces, liveness checked, unknown or low-quali
 ---
 
 ## Known issues to fix along the way
+- Plate stabiliser: two agreeing reads can still both be wrong (KL 47 F 7878 → …7876). Consider three reads, or voting per character.
+- The officer's phone (Gate tab) shows held cars but not the face crop; the crop is on the console review screen.
+- The gate agent uses the plate detector as its trigger (no vehicle detector). Fine for a gate-mounted camera; revisit for wide views.
 - `src/securedpd/ui/camera-tile.tsx`: a `useMemo` with a computed dependency (React Compiler lint error, from the UI stage).
 - The full state is sent on first load. That's fine for the demo campus, but too heavy at real scale (Phase 6).
 - The audit trail is held in server memory; it grows without bound until Phase 6 pages it.

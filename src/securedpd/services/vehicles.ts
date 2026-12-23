@@ -24,8 +24,8 @@ export function decide(plateConfidence: number, vehicle: Vehicle | undefined, oc
   if (!driver) reasons.push('Driver face not captured')
   occupants.forEach((o) => {
     if (o.quality < t.quality) reasons.push(`${seatLabel(o.seat)}: image quality too low`)
-    else if (o.status === 'unknown') reasons.push(`${seatLabel(o.seat)}: unidentified`)
-    else if (o.status === 'low_confidence' || o.confidence < t.faceMatch) reasons.push(`${seatLabel(o.seat)}: low-confidence match`)
+    else if (o.status === 'unknown') reasons.push(`${seatLabel(o.seat)}: unidentified${o.note ? ` (${o.note.charAt(0).toLowerCase() + o.note.slice(1)})` : ''}`)
+    else if (o.status === 'low_confidence' || o.confidence < t.faceMatch) reasons.push(`${seatLabel(o.seat)}: ${o.note ? o.note.charAt(0).toLowerCase() + o.note.slice(1) : 'low-confidence match'}`)
     else if (o.personId) {
       const e = db().employees.find((x) => x.id === o.personId)
       if (!e || e.status !== 'active') reasons.push(`${seatLabel(o.seat)}: identity ${e?.status ?? 'unknown'}`)

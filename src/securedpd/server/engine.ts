@@ -65,13 +65,15 @@ async function ensureLoaded() {
 declare global {
   // eslint-disable-next-line no-var
   var __spdJobs: ReturnType<typeof setInterval> | undefined
+  // eslint-disable-next-line no-var
+  var __spdJobTick: (() => void) | undefined
 }
 /**
  * Scheduled jobs every 30 s in this server process (expiries, escalation, idle sessions, retention, reports).
  * One process owns the state: run one SecuredPD server per database. SPD_JOBS=off disables the scheduler.
  */
 function startScheduler() {
-  if (global.__spdJobs || (process.env.SPD_JOBS ?? '').toLowerCase() === 'off') return
+  if ((process.env.SPD_JOBS ?? '').toLowerCase() === 'off') return
   const ctx: RequestContext = { personaId: 'system:scheduler', ip: '127.0.0.1', geo: { city: 'Server', country: '—' }, deviceLabel: 'SecuredPD server', deviceId: 'server' }
   const tick = () => execute('jobs.run', [], ctx, { internal: true }).then(({ result }) => {
     const r = result as Record<string, unknown>
@@ -93,8 +95,12 @@ function startScheduler() {
       console.error('[securedpd] biometric housekeeping failed', e)
     }
   }
-  global.__spdJobs = setInterval(() => { tick(); biometrics() }, 30_000)
-  setTimeout(tick, 2_000)
+  // The timer is created once per process but always calls the newest copy of this code: after a hot reload in
+  // development, an old copy must never keep writing with its own (stale) state.
+  global.__spdJobTick = () => { tick(); biometrics() }
+  if (global.__spdJobs) return
+  global.__spdJobs = setInterval(() => global.__spdJobTick?.(), 30_000)
+  setTimeout(() => global.__spdJobTick?.(), 2_000)
 }
 
 /** One-time data upgrades for databases seeded by an older build. Each step is idempotent. */

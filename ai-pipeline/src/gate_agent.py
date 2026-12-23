@@ -255,14 +255,30 @@ class GateAgent:
                 log.warning("gate: %s", e)
 
     def driver_loop(self) -> None:
-        cap = open_source(self.cfg.driver_source)
+        cap = None
         step = 1.0 / self.cfg.face_fps
         last = 0.0
+        warned = False
         while not self.stop.is_set():
+            if cap is None:
+                try:
+                    cap = open_source(self.cfg.driver_source)
+                    log.info("driver camera open: %s", self.cfg.driver_source)
+                    warned = False
+                except RuntimeError as e:  # e.g. camera busy or permission not granted yet: keep trying
+                    if not warned:
+                        log.warning("driver camera: %s (retrying every 5 s)", e)
+                        warned = True
+                    time.sleep(5)
+                    continue
             ok, frame = cap.read()
             if not ok:
+                cap.release()
+                cap = None
                 time.sleep(0.5)
                 continue
+            if frame.shape[1] > 960:  # full-HD webcams: faces are found just as well at 960 px wide
+                frame = cv2.resize(frame, (960, int(frame.shape[0] * 960 / frame.shape[1])), interpolation=cv2.INTER_AREA)
             now = time.time()
             with self.lock:
                 open_window = now <= self.window_until

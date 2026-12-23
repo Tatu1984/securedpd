@@ -13,14 +13,19 @@ Last updated: 2026-12-22. Detailed QA checklists per phase: [ROADMAP.md](ROADMAP
 - Live push over SSE; legacy SParking API kept but off by default (0d0e081).
 - Services on the new API: AI pipeline, edge agent, MQTT translator, feature-matching, Node-RED, Prometheus/Grafana, each run against the server (978957c).
 - Docs: integration-api.md (with "Connect a real service"), ROADMAP.md with QA checks (c65626c).
+- Phase 1, AI at the gate (2026-12-23):
+  - Face service (`face-service/`, OpenCV YuNet + SFace, MiniFAS liveness).
+  - Gate agent (`ai-pipeline/gate.py`): real plates from the gate camera via the ALPR service, and the driver's face from the webcam.
+  - SecuredPD side: encrypted templates, matching, `gate-capture`, real enrolment, and review crops deleted on decision.
+  - Run it with `scripts/gate-ai.sh start|stop|status`. Plate reads were 97% correct on the demo footage.
 
 ## Simulated today (works end to end on demo input)
-- Plate reads and driver/occupant face scores at the gate; liveness.
+- Passenger faces at the gate (driver only is real); liveness against real printed and screen spoofs is still to be measured.
 - CCTV people boxes, tailgating, unknown-person events (scenarios).
 - Connector tests and syncs (SAP, Entra, Intune, VMS); attestation and MDM.
 
 ## Left to do, in order
-1. AI at the gate: ALPR service on gate frames; real face enrolment (encrypted templates) and matching; liveness; QA on gate.mp4 plus webcam faces.
+1. Finish Phase 1 QA with you at the webcam: enrol your face, drive AP 5BE 3663 through, and run the photo and screen spoof tests.
 2. Real CCTV analytics: people tracking, tailgating, unknown faces, camera health, real clips.
 3. Door hardware (OSDP/Wiegand) and offline gates with a local permission cache.
 4. Notifications (SMS, email, push) and real connectors (HRMS, SSO, MDM, VMS, SIEM push).

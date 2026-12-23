@@ -20,7 +20,7 @@ def quality_score(face_bgr: np.ndarray, box_h: float, landmarks: np.ndarray) -> 
     (rex, _), (lex, _), (nx, _) = landmarks[0], landmarks[1], landmarks[2]
     span = abs(lex - rex) or 1.0
     frontal = max(0.0, 1.0 - abs((nx - (rex + lex) / 2.0) / span) * 2.0)
-    return round(0.35 * size + 0.35 * sharp + 0.15 * bright + 0.15 * frontal, 4)
+    return round(float(0.35 * size + 0.35 * sharp + 0.15 * bright + 0.15 * frontal), 4)  # plain float: JSON-safe
 
 
 def square_crop(img: np.ndarray, x: float, y: float, w: float, h: float, expansion: float) -> np.ndarray:
