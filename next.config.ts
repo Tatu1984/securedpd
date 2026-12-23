@@ -15,6 +15,8 @@ const getAllowedOrigins = () => {
 }
 
 const nextConfig: NextConfig = {
+  // A second instance from the same folder (the disaster-recovery drill) builds into its own directory.
+  distDir: process.env.NEXT_DIST_DIR || '.next',
   reactCompiler: true,
   output: 'standalone',
   // Live camera video (edge HLS uploads) is runtime data, never part of the build.

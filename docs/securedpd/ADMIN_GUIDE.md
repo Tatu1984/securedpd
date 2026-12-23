@@ -42,6 +42,9 @@ Never commit `.env`. Keys marked *generated* are created by `scripts/gate-ai.sh`
 | `SPD_PUBLIC_URL` | Base URL used in links inside emails (default `http://localhost:3100`) |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` | Email for alerts, visitor passes, scheduled reports |
 | `MSG91_AUTH_KEY`, `MSG91_TEMPLATE_ID` | SMS (MSG91 Flow API; a DLT-approved template with `##title##` and `##body##`) |
+| `SPD_AUDIT_SIGNING_KEY` | ECDSA P-256 private key (PKCS#8 PEM, `\n`-escaped) that signs audit anchors. Generated into `.env` in development only; in production it must come from the key vault and is required. Keep it out of the database and its backups. |
+| `SPD_BACKUP_KEY` | 32-byte base64 key that encrypts backups (`scripts/backup`). Generated in development; keep a copy in the key vault: without it no backup can be read. |
+| `NEXT_DIST_DIR` | Build directory (default `.next`); the recovery drill uses `.next-drill` |
 | `DATASET_DIR` | Demo dataset folder (default `~/sparking-demo/datasets/securedpd-demo`) |
 
 A channel without its settings is not an error: the outbox records "not sent — provider not configured".
@@ -81,11 +84,34 @@ A channel without its settings is not an error: the outbox records "not sent —
 - Phone numbers and email addresses in sent messages stay server-side (`spd_outbox`), visible only with Settings access.
 - The audit trail is append-only (a database trigger refuses UPDATE / DELETE) and hash-chained.
 
-## 6. Backups
+## 6. Backups and disaster recovery
 
-Back up together: the Postgres database (all `spd_*` tables) and `SPD_BIOMETRIC_KEY`. Without the key the
-biometric tables cannot be decrypted; without the tables the key is useless. Restore test: restore into a fresh
-database, start SecuredPD against it, sign in, run Audit → Integrity → **Verify full archive**.
+**Take a backup:** `node scripts/backup/backup.mjs [--out backups/]`. It copies every `spd_*` table in one consistent
+snapshot (REPEATABLE READ), compresses it and encrypts it with AES-256-GCM (`SPD_BACKUP_KEY`). It writes
+`securedpd-<time>.spdbak` plus a `.json` manifest with row counts, the audit head and the file's SHA-256.
+Short-lived secrets (rate-limit counters, nonces, pending sign-ins) are skipped. It works with any Postgres version,
+including Neon (Postgres 18), where a local `pg_dump` 17 would refuse. Schedule it nightly (cron or an Azure
+Container Apps job) and copy the files off the database host.
+
+**Keys are not in the backup.** Keep these in the key vault, separately from the backups:
+`SPD_BIOMETRIC_KEY` (face templates and captures), `SPD_AUDIT_SIGNING_KEY` (anchors) and `SPD_BACKUP_KEY` (the backup
+files). Without the biometric key, the restored templates cannot be read. Without the signing key, the anchors cannot
+be checked.
+
+**Restore:** `node scripts/backup/restore.mjs <file.spdbak> --target <postgres url>`. It runs only into an empty
+database, and checks the file against its manifest (SHA-256) and its encryption tag. A wrong key, a changed byte or a
+truncated file are refused. Then start SecuredPD with `DATABASE_URL` pointing at the new database. It adds the
+indexes and the append-only triggers itself.
+
+**Drill (PLT-007):** `scripts/backup/dr-drill.sh`. It backs up the live database and restores it into a brand-new
+local Postgres. It starts a second SecuredPD against the restored copy (port 3199, scheduler off), signs in and runs
+the full audit check (hash chain + signed anchors). Everything is removed afterwards. Result on 2026-12-23, against the
+Neon demo database: backup 2.1 MB; restore, start and verify took 6 s; 1,431 audit records and the signed anchors
+intact. Run it after every schema change and before each pilot milestone.
+
+**Point-in-time restore** (undo the last hour) comes from the database service: Neon branches / PITR today, and
+Azure Database for PostgreSQL Flexible Server's PITR (7 to 35 days) in production. The scripts above are the portable,
+encrypted copy that survives the loss of the whole database service.
 
 ## 7. Runbook
 
@@ -107,5 +133,6 @@ database, start SecuredPD against it, sign in, run Audit → Integrity → **Ver
 Turn off `SPD_DEMO_LOGIN` and `SPD_SIMULATION`; run behind TLS with `node server.js` (or set
 `SPD_TRUSTED_PROXY_HOPS`); replace the demo campus with the client's sites, floor drawings, people (HRMS) and
 vehicles; configure SMTP and MSG91; remove the demo dataset; take a backup and test the restore; security review and
-penetration test. The audit hash today is a fast non-cryptographic digest chained per record (`src/securedpd/data/hash.ts`):
-replace it with SHA-256 and signed daily anchors before a pilot.
+penetration test. Provide `SPD_AUDIT_SIGNING_KEY` and `SPD_BACKUP_KEY` from the key vault. The audit chain is SHA-256
+since 2026-12-23, with the chain head signed every 5 minutes (records written before that keep the older demo digest
+they were written with, and still verify).
