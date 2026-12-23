@@ -3,7 +3,7 @@
 import * as React from 'react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { ArrowLeft, ArrowRight, Check, Camera, RefreshCw, ScanFace, ShieldCheck, Smartphone, X, Loader2, VideoOff, Trash2 } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, Camera, RefreshCw, ScanFace, ShieldCheck, Smartphone, X, Loader2, VideoOff, Trash2, Upload } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -16,7 +16,7 @@ import { cn } from '@/lib/utils'
 
 const STEPS = ['Identity', 'Organisation', 'Consent', 'Face capture', 'Device & review'] as const
 
-type Shot = Capture & { img: string | null; pose: string; ok: boolean; reason: string; captureId?: string | null }
+type Shot = Capture & { img: string | null; mirrored?: boolean; pose: string; ok: boolean; reason: string; captureId?: string | null }
 
 export default function NewPersonPage() {
   const router = useRouter()
@@ -192,11 +192,44 @@ function FaceCapture({ name, shots, setShots, thresholds }: { name: string; shot
     }
   }
 
+  // The full image goes to SecuredPD, which asks the face service; only scores come back.
+  const analyse = async (full: string, thumb: string, mirrored: boolean) => {
+    const r = await fetch('/api/v1/biometrics/analyze', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ image: full }) })
+    const body = await r.json()
+    if (!r.ok) throw new Error(body.error ?? 'Analysis failed')
+    setShots((s) => [...s, { img: thumb, mirrored, pose: poses[s.length % poses.length], quality: body.quality, liveness: body.liveness, ok: body.ok, reason: body.reason, captureId: body.captureId }])
+  }
+
+  // POC: enrol from photo files instead of the camera (each file is one capture).
+  const fileInput = React.useRef<HTMLInputElement>(null)
+  const uploadPhotos = async (files: FileList | null) => {
+    if (!files?.length) return
+    setCapturing(true)
+    for (const file of Array.from(files).slice(0, 8)) {
+      try {
+        const bmp = await createImageBitmap(file)
+        const scale = Math.min(1, 1280 / Math.max(bmp.width, bmp.height))
+        const full = document.createElement('canvas')
+        full.width = Math.round(bmp.width * scale); full.height = Math.round(bmp.height * scale)
+        full.getContext('2d')!.drawImage(bmp, 0, 0, full.width, full.height)
+        const thumb = document.createElement('canvas')
+        const ts = 180 / Math.max(bmp.width, bmp.height)
+        thumb.width = Math.round(bmp.width * ts); thumb.height = Math.round(bmp.height * ts)
+        thumb.getContext('2d')!.drawImage(bmp, 0, 0, thumb.width, thumb.height)
+        await analyse(full.toDataURL('image/jpeg', 0.92), thumb.toDataURL('image/jpeg', 0.7), false)
+      } catch (e) {
+        toast.error(`Could not analyse ${file.name}`, { description: (e as Error).message })
+      }
+    }
+    setCapturing(false)
+    if (fileInput.current) fileInput.current.value = ''
+  }
+
   const simulationAvailable = useStore((st) => st.simulationAvailable)
   const capture = async () => {
     setCapturing(true)
     if (cam === 'on' && video.current) {
-      // Real capture: the full frame goes to SecuredPD, which asks the face service; only scores come back.
+      // Real capture from the camera.
       const v = video.current
       const full = document.createElement('canvas')
       full.width = v.videoWidth || 640; full.height = v.videoHeight || 480
@@ -205,10 +238,7 @@ function FaceCapture({ name, shots, setShots, thresholds }: { name: string; shot
       thumb.width = 240; thumb.height = 180
       thumb.getContext('2d')!.drawImage(v, 0, 0, 240, 180)
       try {
-        const r = await fetch('/api/v1/biometrics/analyze', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ image: full.toDataURL('image/jpeg', 0.92) }) })
-        const body = await r.json()
-        if (!r.ok) throw new Error(body.error ?? 'Analysis failed')
-        setShots((s) => [...s, { img: thumb.toDataURL('image/jpeg', 0.7), pose: poses[s.length % poses.length], quality: body.quality, liveness: body.liveness, ok: body.ok, reason: body.reason, captureId: body.captureId }])
+        await analyse(full.toDataURL('image/jpeg', 0.92), thumb.toDataURL('image/jpeg', 0.7), true)
       } catch (e) {
         toast.error('Could not analyse the photo', { description: (e as Error).message })
       } finally {
@@ -254,9 +284,11 @@ function FaceCapture({ name, shots, setShots, thresholds }: { name: string; shot
         </div>
         <div className="mt-3 flex gap-2">
           <Button onClick={capture} disabled={capturing || shots.length >= 8}>{capturing ? <Loader2 className="size-4 animate-spin" /> : <Camera className="size-4" />}Capture</Button>
+          <Button variant="outline" onClick={() => fileInput.current?.click()} disabled={capturing || shots.length >= 8}><Upload className="size-4" />Upload photos</Button>
+          <input ref={fileInput} type="file" accept="image/*" multiple className="hidden" onChange={(e) => uploadPhotos(e.target.files)} />
           <Button variant="outline" onClick={() => setShots([])} disabled={!shots.length}><RefreshCw className="size-4" />Start over</Button>
         </div>
-        <p className="mt-2 text-xs text-muted-foreground">Capture at least 3 references that pass quality (≥ {Math.round(thresholds.quality * 100)}%) and liveness (≥ {Math.round(thresholds.liveness * 100)}%). A duplicate check runs against all enrolled identities.</p>
+        <p className="mt-2 text-xs text-muted-foreground">Capture or upload at least 3 photos that pass quality (≥ {Math.round(thresholds.quality * 100)}%) and liveness (≥ {Math.round(thresholds.liveness * 100)}%). A duplicate check runs against all enrolled identities.</p>
       </div>
       <div>
         <div className="mb-2 flex items-center justify-between"><div className="font-semibold">Captures for {name}</div><Pill tone={shots.filter((s) => s.ok).length >= 3 ? 'ok' : 'warn'}>{shots.filter((s) => s.ok).length} / 3 passed</Pill></div>
@@ -266,7 +298,7 @@ function FaceCapture({ name, shots, setShots, thresholds }: { name: string; shot
             <div key={i} className={cn('flex items-center gap-3 rounded-xl border p-2.5', !s.ok && 'border-danger/40 bg-danger-bg/40')}>
               <div className="grid size-12 shrink-0 place-items-center overflow-hidden rounded-lg bg-muted">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                {s.img ? <img src={s.img} alt="" className="h-full w-full -scale-x-100 object-cover" /> : <Avatar name={name} size={40} />}
+                {s.img ? <img src={s.img} alt="" className={cn('h-full w-full object-cover', s.mirrored !== false && '-scale-x-100')} /> : <Avatar name={name} size={40} />}
               </div>
               <div className="min-w-0 flex-1 space-y-1">
                 <div className="flex items-center gap-2 text-sm font-medium">{s.pose}{s.ok ? <Pill tone="ok"><Check className="size-3" />passed</Pill> : <Pill tone="danger"><X className="size-3" />{s.reason}</Pill>}</div>

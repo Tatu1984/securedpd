@@ -2,8 +2,9 @@
 # Phase 1 gate AI on this Mac: ALPR service (:8090), face service (:8091) and the gate agent.
 #   scripts/gate-ai.sh start | stop | status | logs
 # Keys live in .env (generated on first start, never printed). SPD_GATE_API_KEY must be a SecuredPD API key
-# with the gates:write scope (Settings → API keys). GATE_SOURCE defaults to the demo gate footage; the
-# driver camera defaults to this Mac's webcam (macOS asks once for camera access).
+# with the gates:write scope (Settings → API keys).
+# GATE_MODE=images (default, POC): a local page at http://127.0.0.1:8092 takes a car photo and a driver photo.
+# GATE_MODE=video: GATE_SOURCE (default the demo gate footage) + driver camera (default this Mac's webcam).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 RUN="$ROOT/.gate-ai"
@@ -34,7 +35,7 @@ venv() {
 
 # macOS framework Python re-launches itself, so the recorded PID is not the server: find each process by a
 # marker in its command line instead.
-marker() { case $1 in alpr) echo "--app-dir $ROOT/alpr-service";; face) echo "$ROOT/face-service/app.py";; gate) echo "$ROOT/ai-pipeline/gate.py";; esac; }
+marker() { case $1 in alpr) echo "--app-dir $ROOT/alpr-service";; face) echo "$ROOT/face-service/app.py";; gate) echo "$ROOT/ai-pipeline/gate";; esac; }
 pids() { pgrep -f -- "$(marker "$1")" || true; }
 running() { [ -n "$(pids "$1")" ]; }
 
@@ -65,8 +66,14 @@ start() {
   wait_health alpr http://127.0.0.1:8090/health
   wait_health face http://127.0.0.1:8091/health
   export SPD_URL="${SPD_URL:-http://localhost:3100}" GATE_ID="${GATE_ID:-ap-g-2-1}" DRIVER_SOURCE="${DRIVER_SOURCE:-0}"
-  export GATE_SOURCE="${GATE_SOURCE:-$HOME/sparking-demo/media/gate.mp4}"
-  launch gate "$ROOT/ai-pipeline" "$VENV/bin/python" "$ROOT/ai-pipeline/gate.py"
+  if [ "${GATE_MODE:-images}" = video ]; then
+    export GATE_SOURCE="${GATE_SOURCE:-$HOME/sparking-demo/media/gate.mp4}"
+    launch gate "$ROOT/ai-pipeline" "$VENV/bin/python" "$ROOT/ai-pipeline/gate.py"
+  else
+    launch gate "$ROOT/ai-pipeline" "$VENV/bin/python" "$ROOT/ai-pipeline/gate_images.py"
+    wait_health gate http://127.0.0.1:8092/health
+    echo "Gate check page: http://127.0.0.1:8092"
+  fi
   echo "Gate AI running → $SPD_URL (gate $GATE_ID). Stop with: scripts/gate-ai.sh stop"
 }
 
