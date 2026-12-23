@@ -13,6 +13,7 @@ import { askReason, openForm, run } from '@/securedpd/ui/dialogs'
 import { markSafe, unmarkSafe, overrideDoor, resendAlert, closeEmergency } from '@/securedpd/services/ops'
 import { ago, dts, downloadFile, toCsv } from '@/securedpd/lib/format'
 import { cn } from '@/lib/utils'
+import type { Camera, Zone } from '@/securedpd/data/types'
 
 export default function MusterBoard() {
   const { id } = useParams<{ id: string }>()
@@ -24,6 +25,7 @@ export default function MusterBoard() {
   const visitors = useDB((d) => d.visitors)
   const zones = useDB((d) => d.zones)
   const aps = useDB((d) => d.accessPoints.filter((a) => !a.deletedAt))
+  const cameras = useDB((d) => d.cameras)
   const [q, setQ] = React.useState('')
   const [sel, setSel] = React.useState<Set<string>>(new Set())
   const [elapsed, setElapsed] = React.useState(0)
@@ -83,6 +85,7 @@ export default function MusterBoard() {
           </div>
         </Glass>
         <div className="space-y-4">
+          <MusterCameras cameras={cameras} zones={zones} musterPoints={e.musterPoints} since={e.startedAt} marked={safeCount} />
           <Glass className="p-4">
             <CardTitle>By floor</CardTitle>
             <div className="space-y-1.5">{floors.map((f) => { const inF = people.filter((x) => `${x.zone?.building} · ${x.zone?.floor}` === f); const s = inF.filter((x) => e.safe[x.key]).length; return <div key={f} className="text-xs"><div className="mb-0.5 flex justify-between"><span>{f}</span><span className="text-muted-foreground">{s}/{inF.length} safe</span></div><div className="h-1.5 overflow-hidden rounded-full bg-muted"><div className="h-full bg-ok" style={{ width: `${(s / inF.length) * 100}%` }} /></div></div> })}</div>
@@ -106,5 +109,24 @@ export default function MusterBoard() {
         </div>
       </div>
     </div>
+  )
+}
+
+/** Headcount from the cameras at the muster points (people counted in their latest snapshot since the start). */
+function MusterCameras({ cameras, zones, musterPoints, since, marked }: { cameras: Camera[]; zones: Zone[]; musterPoints: string[]; since: string; marked: number }) {
+  const atMuster = cameras.filter((c) => !c.deletedAt && zones.some((z) => z.id === c.zoneId && (musterPoints.includes(z.name) || /muster/i.test(z.name))))
+  if (!atMuster.length) return null
+  const fresh = (c: Camera) => !!c.peopleCountAt && new Date(c.peopleCountAt).getTime() >= new Date(since).getTime()
+  const total = atMuster.reduce((a, c) => a + (fresh(c) ? c.peopleCount ?? 0 : 0), 0)
+  return (
+    <Glass className="p-4">
+      <CardTitle icon={Users}>Counted on muster cameras</CardTitle>
+      <div className="mb-2 flex items-baseline gap-2"><span className="text-2xl font-semibold">{total}</span><span className="text-xs text-muted-foreground">people seen · {marked} marked safe</span></div>
+      <div className="space-y-1">{atMuster.map((c) => (
+        <Link key={c.id} href={`/cameras/snapshots?camera=${c.id}`} className="flex justify-between rounded-md px-1.5 py-1 text-xs hover:bg-muted">
+          <span>{c.name}</span><span className="text-muted-foreground">{fresh(c) ? `${c.peopleCount} · ${ago(c.peopleCountAt!)}` : c.status === 'offline' ? 'offline' : 'no count yet'}</span>
+        </Link>
+      ))}</div>
+    </Glass>
   )
 }

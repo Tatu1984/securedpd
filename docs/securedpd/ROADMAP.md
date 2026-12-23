@@ -131,6 +131,18 @@ names, 17 vehicles, 10 scenarios) loads through `ingest/biometrics/enrol` and `i
   - [ ] Live Location dots move from real sightings; the accuracy circle matches the source.
   - [ ] An incident's clip plays and is kept under legal hold.
 
+**POC mode (2026-12-23): snapshots instead of streams.** Cameras → Snapshots: upload a snapshot from a camera
+(or a demo scenario). The face service's `/scene` returns people (YOLOX-S, OpenCV zoo, Apache-2.0, ~90 ms on
+this Mac), faces and image health; `ingest.cameraSnapshot` turns that into camera health, people count,
+sightings / unknown / unauthorised incidents and tailgating (people > credentials presented at a door with
+tailgating detection). A snapshot that becomes evidence is kept encrypted on the incident; viewing it is
+audited. Muster board shows "Counted on muster cameras". Demo snapshots: `scripts/demo-dataset/build_scenes.py`
+(rendered corridor views with LFW people, each verified with `/scene`).
+  - [x] 9 demo snapshots behave as expected: 2 people located in a lobby; employee without clearance on the IT floor → restricted-zone incident; stranger at the vault → critical unknown-person incident; 3 people on 1 badge → tailgating (+ unknown person); muster point → 7 counted, 6 located; covered → obstructed; dark / blurred → degraded (faces counted, not identified); normal → online.
+  - [x] Person detector on COCO samples: 11 of ~12 people in a group photo; one partly hidden person missed in a room scene.
+  - [ ] Clips: still simulated (no video in POC mode); the snapshot is the evidence.
+  - [ ] Try with real snapshots from the client's cameras (angle, height, lighting) before trusting counts.
+
 ### Phase 3: Door hardware and offline gates
 **Goal:** real controllers open real doors, and gates keep deciding when the link is down.
 

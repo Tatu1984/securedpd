@@ -271,6 +271,9 @@ export interface Camera extends Base {
   heading?: number | null
   /** When the edge agent last uploaded live video (HLS) for this camera; the console plays it while recent. */
   liveAt?: string | null
+  /** People counted in the latest analysed snapshot, and when (Phase 2, POC image mode). */
+  peopleCount?: number | null
+  peopleCountAt?: string | null
 }
 
 export interface Clip extends Base {
@@ -317,6 +320,8 @@ export interface Incident extends Base {
   slaDue: string
   timeline: TimelineEntry[]
   clipIds: ID[]
+  /** Camera snapshots attached as evidence (encrypted, server-side; viewing is audited). */
+  snapshotIds?: ID[]
   source: string
 }
 

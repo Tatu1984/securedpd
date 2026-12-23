@@ -44,7 +44,11 @@ export const faceSighting = action('ingest.faceSighting', function faceSighting(
 /** One incident per camera and kind within 5 minutes, so a person standing in view does not raise dozens. */
 function openOnce(cameraId: string, zoneId: string, title: string, type: 'unknown_person' | 'restricted_zone', personIds: string[]) {
   const recent = db().incidents.find((i) => i.cameraId === cameraId && i.type === type && Date.now() - new Date(i.createdAt).getTime() < 5 * MIN)
-  if (recent) return recent.id
+  if (recent) {
+    const more = personIds.filter((p) => !recent.personIds.includes(p))
+    if (more.length) patch('incidents', recent.id, { personIds: [...recent.personIds, ...more] }, { type: 'incident', silent: true })
+    return recent.id
+  }
   const zone = db().zones.find((z) => z.id === zoneId)
   return raiseIncident({ title, description: `Reported by camera ${cameraId}${zone ? ` in ${zone.name}` : ''}.`, type, severity: zone?.classification === 'high_security' ? 'critical' : 'high', zoneId, cameraId, personIds, source: 'Face recognition' }).id
 }
@@ -171,4 +175,54 @@ export const videoArrived = action('ingest.videoArrived', function videoArrived(
   if (cam.status !== 'online') patch('cameras', cam.id, { status: 'online', statusReason: undefined, liveAt: now, lastFrameAt: now }, { type: 'camera', action: 'CAMERA_RECOVERED', reason: 'Live video arriving from the edge agent' })
   else patch('cameras', cam.id, { liveAt: now, lastFrameAt: now }, { type: 'camera', silent: true })
   return true
+})
+
+/**
+ * One analysed camera snapshot (Phase 2 in POC image mode; the same as one sampled frame from live video):
+ * image health → camera status; people counted; each identifiable face → a sighting (Live Location, unknown or
+ * unauthorised people in restricted zones → incident); at a door with tailgating detection, more people than
+ * credentials presented → a tailgating incident. Incidents raised get the snapshot as evidence.
+ */
+export const cameraSnapshot = action('ingest.cameraSnapshot', function cameraSnapshot(v: {
+  cameraId: string
+  people: number
+  faces: { personId: string | null; confidence: number; quality: number }[]
+  health: { status: CameraStatus; reason?: string | null }
+  credentials: number | null
+  snapshotId: string | null
+}) {
+  const d = db()
+  const cam = d.cameras.find((c) => c.id === v.cameraId && !c.deletedAt)
+  if (!cam) throw new ValidationError('Unknown camera')
+  const zone = cam.zoneId ? d.zones.find((z) => z.id === cam.zoneId) : undefined
+  const now = nowIso()
+  const health = cameraHealth({ cameraId: cam.id, status: v.health.status, reason: v.health.reason ?? undefined })
+  const out = { health: v.health.status, healthChanged: health.changed, people: v.people, sightings: [] as { personId: string | null; result: string }[], incidents: [] as string[], tailgating: false }
+  if (v.health.status === 'obstructed') return out
+  patch('cameras', cam.id, { peopleCount: v.people, peopleCountAt: now, lastFrameAt: now }, { type: 'camera', silent: true })
+  const t = d.settings.thresholds
+  for (const f of v.faces) {
+    if (f.quality < t.quality) continue // too small or blurred to identify: counted, not identified
+    if (!cam.zoneId) break
+    const r = faceSighting({ cameraId: cam.id, personId: f.personId, confidence: f.confidence }) as { result: string; incident?: string }
+    out.sightings.push({ personId: r.result === 'unknown' ? null : f.personId, result: r.result })
+    if (r.incident && !out.incidents.includes(r.incident)) out.incidents.push(r.incident)
+  }
+  // Tailgating (ALT-001 / ZAC-007): people through a controlled door vs credentials presented.
+  if (zone?.tailgatingDetection && cam.accessPointId && v.credentials !== null && v.people > v.credentials) {
+    const ap = d.accessPoints.find((a) => a.id === cam.accessPointId)
+    const recent = db().incidents.find((i) => i.cameraId === cam.id && i.type === 'tailgating' && Date.now() - new Date(i.createdAt).getTime() < 2 * MIN)
+    const known = v.faces.filter((f) => f.personId && f.confidence >= t.faceMatch).map((f) => f.personId!) 
+    const id = recent?.id ?? raiseIncident({ title: `Tailgating at ${ap?.name ?? cam.name}`, description: `${v.people} people passed on ${v.credentials} credential${v.credentials === 1 ? '' : 's'} (camera snapshot).`, type: 'tailgating', severity: zone.classification === 'high_security' ? 'critical' : 'high', zoneId: zone.id, cameraId: cam.id, personIds: [...new Set(known)], source: 'Video analytics' }).id
+    out.tailgating = true
+    if (!out.incidents.includes(id)) out.incidents.push(id)
+  }
+  if (v.snapshotId) {
+    for (const id of out.incidents) {
+      const inc = db().incidents.find((i) => i.id === id)
+      if (!inc || inc.snapshotIds?.includes(v.snapshotId)) continue
+      patch('incidents', id, { snapshotIds: [...(inc.snapshotIds ?? []), v.snapshotId], timeline: [...inc.timeline, { at: now, actor: 'Video analytics', kind: 'evidence', text: `Camera snapshot from ${cam.name} attached (${v.people} ${v.people === 1 ? 'person' : 'people'} in view)` }] }, { type: 'incident', silent: true })
+    }
+  }
+  return out
 })

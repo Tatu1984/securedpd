@@ -43,3 +43,30 @@ export function fromDataUrl(dataUrl: unknown): { buf: Buffer; type: string } {
   if (buf.length > 4 * 1024 * 1024) throw new BiometricError('Photo too large (4 MB max)')
   return { buf, type: m[1] }
 }
+
+export interface SceneResult {
+  people: { box: { x: number; y: number; w: number; h: number }; score: number }[]
+  faces: FaceResult[]
+  health: { status: 'online' | 'degraded' | 'obstructed'; reason: string | null; brightness: number; sharpness: number; flat: number }
+  width: number
+  height: number
+}
+
+/** One CCTV snapshot: people, faces and image health (face service /scene). */
+export async function analyzeScene(image: Buffer, contentType = 'image/jpeg'): Promise<SceneResult> {
+  const url = process.env.FACE_URL ?? 'http://127.0.0.1:8091'
+  const key = process.env.FACE_API_KEY ?? ''
+  if (!key) throw new BiometricError('The face service is not configured (FACE_API_KEY)')
+  const form = new FormData()
+  form.append('image', new Blob([new Uint8Array(image)], { type: contentType }), 'snapshot.jpg')
+  let r: Response
+  try {
+    r = await fetch(`${url}/scene`, { method: 'POST', body: form, headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(30_000) })
+  } catch {
+    throw new BiometricError('The vision service is not reachable — start it with scripts/gate-ai.sh start')
+  }
+  if (r.status === 400) throw new BiometricError('That snapshot could not be read')
+  if (r.status === 501) throw new BiometricError('The vision service has no person detector — update and restart it')
+  if (!r.ok) throw new BiometricError(`The vision service refused the snapshot (${r.status})`)
+  return r.json()
+}

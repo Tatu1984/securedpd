@@ -86,8 +86,9 @@ export default function IncidentDetail() {
         <div className="space-y-4">
           {cam && <Glass className="p-3"><CameraTile cam={cam} className="aspect-video w-full" /></Glass>}
           <Glass className="p-5">
-            <CardTitle icon={Film}>Evidence ({clips.length})</CardTitle>
-            {clips.length === 0 ? <p className="text-sm text-muted-foreground">No clips attached. Use ⋮ › Attach evidence clip.</p> : clips.map((c) => <div key={c.id} className="mb-2 flex items-center gap-3 rounded-lg border p-2.5"><button onClick={() => playClip(c)} className="grid size-8 place-items-center rounded-lg bg-muted"><Film className="size-4" /></button><div className="min-w-0 flex-1 text-sm"><div className="truncate font-medium">{c.label}</div><div className="text-xs text-muted-foreground">{dts(c.from)} · {c.hash}</div></div>{c.legalHold && <Pill tone="warn">hold</Pill>}<RowMenu actions={clipActions(c)} /></div>)}
+            <CardTitle icon={Film}>Evidence ({clips.length + (i.snapshotIds?.length ?? 0)})</CardTitle>
+            {i.snapshotIds?.map((sid) => <SnapshotEvidence key={sid} id={sid} />)}
+            {clips.length === 0 && !i.snapshotIds?.length ? <p className="text-sm text-muted-foreground">No clips attached. Use ⋮ › Attach evidence clip.</p> : clips.length === 0 ? null : clips.map((c) => <div key={c.id} className="mb-2 flex items-center gap-3 rounded-lg border p-2.5"><button onClick={() => playClip(c)} className="grid size-8 place-items-center rounded-lg bg-muted"><Film className="size-4" /></button><div className="min-w-0 flex-1 text-sm"><div className="truncate font-medium">{c.label}</div><div className="text-xs text-muted-foreground">{dts(c.from)} · {c.hash}</div></div>{c.legalHold && <Pill tone="warn">hold</Pill>}<RowMenu actions={clipActions(c)} /></div>)}
           </Glass>
           <Glass className="p-5">
             <CardTitle>People involved</CardTitle>
@@ -106,6 +107,21 @@ export default function IncidentDetail() {
           </Glass>
         </div>
       </div>
+    </div>
+  )
+}
+
+/** A camera snapshot attached by video analytics: shown only when asked (each view is logged). */
+function SnapshotEvidence({ id }: { id: string }) {
+  const [show, setShow] = React.useState(false)
+  const [gone, setGone] = React.useState(false)
+  if (gone) return <div className="mb-2 rounded-lg border p-2.5 text-xs text-muted-foreground">Camera snapshot no longer kept.</div>
+  return (
+    <div className="mb-2 rounded-lg border p-2.5">
+      <div className="flex items-center justify-between text-sm"><span className="font-medium">Camera snapshot</span>{!show && <button className="text-xs font-medium text-primary hover:underline" onClick={() => setShow(true)}>Show snapshot</button>}</div>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      {show && <img src={`/api/v1/camera-snapshot/image/${id}`} alt="Camera snapshot" className="mt-2 w-full rounded-md border" onError={() => setGone(true)} />}
+      <div className="mt-1 text-[11px] text-muted-foreground">Encrypted; viewing is recorded in the audit trail.</div>
     </div>
   )
 }
