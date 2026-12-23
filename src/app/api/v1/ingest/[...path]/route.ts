@@ -3,7 +3,10 @@ import { z } from 'zod'
 import { execute } from '@/securedpd/server/engine'
 import { contextFor, errorResponse } from '@/securedpd/server/http'
 import { requireApiKey } from '@/securedpd/server/api-keys'
-import type { ApiKey } from '@/securedpd/data/types'
+import type { ApiKey, Occupant } from '@/securedpd/data/types'
+import { randomBytes } from 'crypto'
+import { readState } from '@/securedpd/server/engine'
+import { allTemplates, bestMatches, saveCapture, classifyFace } from '@/securedpd/server/biometrics'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -33,6 +36,38 @@ const detectionEvent = z.object({
   licensePlate: z.string().max(20).optional(),
   frameUrl: z.string().url().max(500).optional(),
 })
+
+const gateCapture = z.object({
+  gateId: z.string().max(64),
+  plate: z.object({ text: z.string().min(4).max(20), confidence: z.number().min(0).max(1) }),
+  faces: z.array(z.object({
+    seat: z.enum(['driver', 'front', 'rear_left', 'rear_right', 'rear_middle']),
+    embedding: z.array(z.number().finite()).length(128),
+    quality: z.number().min(0).max(1),
+    liveness: z.number().min(0).max(1),
+    crop: z.string().max(120_000).regex(/^[A-Za-z0-9+/=]+$/).optional(), // base64 JPEG, unverified faces only
+  })).max(5),
+})
+
+/**
+ * A car at the gate: plate + face embeddings from the gate agent. SecuredPD matches each face against its
+ * encrypted templates (the agent never sees them), then runs the normal gate decision.
+ */
+async function occupantsFrom(faces: z.infer<typeof gateCapture>['faces']): Promise<Occupant[]> {
+  const t = await readState((d) => d.settings.thresholds)
+  const templates = await allTemplates()
+  const out: Occupant[] = []
+  for (const f of faces) {
+    const o: Occupant = classifyFace(f.seat, f.quality, f.liveness, bestMatches(f.embedding, templates)[0], t)
+    if (o.status !== 'verified' && f.crop) {
+      const id = `cap-${randomBytes(8).toString('hex')}`
+      await saveCapture(id, Buffer.from(f.crop, 'base64'), o.personId)
+      o.captureId = id
+    }
+    out.push(o)
+  }
+  return out
+}
 
 const ENDPOINTS: Record<string, { scope: string; schema: z.ZodType; run: (body: never) => [string, unknown[]] }> = {
   // ALPR + occupant faces at a vehicle gate (VEH-001…006). Returns the gate decision.
@@ -77,6 +112,21 @@ const ENDPOINTS: Record<string, { scope: string; schema: z.ZodType; run: (body: 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ path: string[] }> }) {
   const path = (await params).path.join('/')
   try {
+    if (path === 'gate-capture') {
+      const key: ApiKey = await requireApiKey(req, 'gates:write')
+      const parsed = gateCapture.safeParse(await req.json().catch(() => null))
+      if (!parsed.success) return NextResponse.json({ error: 'Invalid body', issues: parsed.error.issues.slice(0, 10).map((i) => ({ path: i.path.join('.'), message: i.message })) }, { status: 422 })
+      const b = parsed.data
+      const known = await readState((d) => d.accessPoints.some((a) => a.id === b.gateId && (a.kind === 'barrier' || a.kind === 'gate')))
+      if (!known) return NextResponse.json({ error: `Unknown gate ${b.gateId}` }, { status: 422 })
+      const occupants = await occupantsFrom(b.faces)
+      const ctx = { ...contextFor(req, `system:integration (${key.name})`, null), deviceLabel: `API key ${key.prefix}…`, deviceId: key.id }
+      const { result } = await execute('vehicles.recordGateRead', [{ plate: b.plate.text, plateConfidence: b.plate.confidence, gateId: b.gateId, occupants }], ctx, { internal: true })
+      execute('ingest.keyUsed', [key.id], ctx, { internal: true }).catch(() => {})
+      const s = result as { id: string; plate: string; status: string; reasons?: string[]; bayId?: string | null }
+      // The agent learns the decision, never who matched.
+      return NextResponse.json({ ok: true, result: { sessionId: s.id, plate: s.plate, status: s.status, reasons: s.reasons ?? [], bay: s.bayId ?? null } })
+    }
     const ep = ENDPOINTS[path]
     if (!ep) return NextResponse.json({ error: 'Not found', endpoints: Object.keys(ENDPOINTS) }, { status: 404 })
     const key: ApiKey = await requireApiKey(req, ep.scope)

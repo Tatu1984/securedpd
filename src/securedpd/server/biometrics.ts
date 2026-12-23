@@ -1,5 +1,6 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'crypto'
 import { pool, ensureSchema } from './db'
+import type { Occupant } from '../data/types'
 
 // Face templates and review crops. Encrypted with AES-256-GCM (SPD_BIOMETRIC_KEY) in a server-only table:
 // never in the shared state, browser payloads, the audit trail or logs. Matching happens only here.
@@ -98,6 +99,14 @@ export async function deleteTemplates(employeeId: string) {
   cache = null
 }
 
+/** Housekeeping: removes a person's templates unless they were just written (enrolment saves them a moment
+ * before the employee record says "enrolled"). */
+export async function deleteStaleTemplates(employeeId: string) {
+  await ensure()
+  const r = await pool().query(`DELETE FROM spd_biometrics WHERE kind = 'template' AND employee_id = $1 AND created_at < now() - interval '2 minutes'`, [employeeId])
+  if (r.rowCount) cache = null
+}
+
 export async function allTemplates(): Promise<Template[]> {
   if (cache) return cache
   await ensure()
@@ -129,4 +138,22 @@ export async function purgeCaptures(olderThanDays: number) {
   await ensure()
   const r = await pool().query(`DELETE FROM spd_biometrics WHERE kind = 'capture' AND created_at < now() - make_interval(days => $1)`, [olderThanDays])
   return r.rowCount ?? 0
+}
+
+/**
+ * How one face at the gate counts: verified only if it matches above the threshold AND passes quality and
+ * liveness; a match that fails either is low confidence (the note says why); a resemblance is a weak match;
+ * otherwise unknown. The gate decision sends anything but "verified" to manual review.
+ */
+export function classifyFace(seat: Occupant['seat'], quality: number, liveness: number, top: { employeeId: string; confidence: number } | undefined, t: { faceMatch: number; quality: number; liveness: number }): Occupant {
+  const conf = top?.confidence ?? 0
+  const live = liveness >= t.liveness
+  const base = { seat, visitId: null, confidence: conf, quality }
+  if (top && conf >= t.faceMatch) {
+    if (!live) return { ...base, personId: top.employeeId, status: 'low_confidence', note: `Liveness failed (${Math.round(liveness * 100)}%): possible photo or screen` }
+    if (quality < t.quality) return { ...base, personId: top.employeeId, status: 'low_confidence', note: 'Partial or poorly lit face' }
+    return { ...base, personId: top.employeeId, status: 'verified' }
+  }
+  if (top && conf >= 0.5) return { ...base, personId: top.employeeId, status: 'low_confidence', note: `Weak match${live ? '' : ' · liveness failed'}` }
+  return { ...base, personId: null, status: 'unknown', ...(live ? {} : { note: 'Liveness failed: possible photo or screen' }) }
 }

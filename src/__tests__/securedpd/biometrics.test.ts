@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, it, expect, beforeAll } from 'vitest'
 import { randomBytes } from 'crypto'
-import { matchConfidence, bestMatches, seal, open, cosine, validEmbedding } from '@/securedpd/server/biometrics'
+import { matchConfidence, bestMatches, seal, open, cosine, validEmbedding, classifyFace } from '@/securedpd/server/biometrics'
 
 beforeAll(() => { process.env.SPD_BIOMETRIC_KEY = randomBytes(32).toString('base64') })
 
@@ -51,5 +51,26 @@ describe('encryption', () => {
     process.env.SPD_BIOMETRIC_KEY = 'short'
     expect(() => seal(Buffer.from('x'))).toThrow(/SPD_BIOMETRIC_KEY/)
     process.env.SPD_BIOMETRIC_KEY = k
+  })
+})
+
+describe('gate face classification', () => {
+  const t = { faceMatch: 0.8, quality: 0.6, liveness: 0.7 }
+  const me = { employeeId: 'emp-001', confidence: 0.93 }
+  it('verifies a live, clear, matching face', () => {
+    expect(classifyFace('driver', 0.9, 0.95, me, t)).toMatchObject({ personId: 'emp-001', status: 'verified' })
+  })
+  it('holds a matching face that fails liveness, saying so', () => {
+    const o = classifyFace('driver', 0.9, 0.2, me, t)
+    expect(o.status).toBe('low_confidence')
+    expect(o.note).toMatch(/Liveness failed/)
+  })
+  it('holds a matching face of poor quality', () => {
+    expect(classifyFace('driver', 0.3, 0.95, me, t)).toMatchObject({ status: 'low_confidence', note: 'Partial or poorly lit face' })
+  })
+  it('treats a resemblance as a weak match and a stranger as unknown', () => {
+    expect(classifyFace('driver', 0.9, 0.95, { employeeId: 'emp-001', confidence: 0.6 }, t)).toMatchObject({ status: 'low_confidence', note: 'Weak match' })
+    expect(classifyFace('driver', 0.9, 0.95, { employeeId: 'emp-001', confidence: 0.2 }, t)).toMatchObject({ status: 'unknown', personId: null })
+    expect(classifyFace('driver', 0.9, 0.95, undefined, t)).toMatchObject({ status: 'unknown', personId: null })
   })
 })

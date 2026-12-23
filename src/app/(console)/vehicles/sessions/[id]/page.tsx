@@ -1,5 +1,6 @@
 'use client'
 
+import * as React from 'react'
 import Link from 'next/link'
 import { useParams, useRouter } from 'next/navigation'
 import { ArrowLeft, Check, X, ScanFace, UserRound, Sun, CircleAlert, LogOut, ScanLine } from 'lucide-react'
@@ -99,6 +100,7 @@ export default function SessionDetail() {
                     </div>
                     <StatusBadge status={o.status} label={o.status === 'low_confidence' ? 'Low confidence' : undefined} />
                   </div>
+                  {o.captureId && s.status === 'manual_review' && <CapturedFace id={o.captureId} />}
                   <div className="mt-2.5 grid grid-cols-2 gap-3 text-[11px] text-muted-foreground">
                     <div>Match {Math.round(o.confidence * 100)}% (needs {Math.round(thresholds.faceMatch * 100)}%)<Meter value={o.confidence} tone={o.confidence >= thresholds.faceMatch ? 'ok' : 'danger'} /></div>
                     <div className="flex flex-col"><span className="flex items-center gap-1"><Sun className="size-3" />Image quality {Math.round(o.quality * 100)}%</span><Meter value={o.quality} tone={o.quality >= thresholds.quality ? 'ok' : 'danger'} /></div>
@@ -113,5 +115,21 @@ export default function SessionDetail() {
       {v && <Glass className="p-4"><CardTitle>Registered vehicle</CardTitle><KV cols={3} items={[['Plate', v.plate], ['Make / model', `${v.make} ${v.model}`], ['Authorised until', dts(v.validTill)], ['Entry schedule', v.schedule.replace('_', ' ')], ['Owners', v.ownerIds.map((o) => employees.find((e) => e.id === o)?.name).join(', ')], ['Status', v.status]]} /></Glass>}
       <div><h2 className="mb-2 text-sm font-semibold">Decision trail</h2><AuditTable rows={history} compact exportName={`gate-session-${s.plate}`} /></div>
     </div>
+  )
+}
+
+/** The face the gate camera captured, shown only when the officer asks (each view is logged). */
+function CapturedFace({ id }: { id: string }) {
+  const [show, setShow] = React.useState(false)
+  const [gone, setGone] = React.useState(false)
+  if (gone) return <div className="mt-2 text-[11px] text-muted-foreground">The captured face is no longer kept.</div>
+  return show ? (
+    <div className="mt-2.5 flex items-center gap-3">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={`/api/v1/biometrics/capture/${id}`} alt="Face captured at the gate" className="size-24 rounded-lg border object-cover" onError={() => setGone(true)} />
+      <span className="text-[11px] text-muted-foreground">Captured at the gate. Compare with the person before deciding. This view was recorded in the audit trail.</span>
+    </div>
+  ) : (
+    <button className="mt-2 text-xs font-medium text-primary hover:underline" onClick={() => setShow(true)}>Show captured face</button>
   )
 }

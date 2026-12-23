@@ -23,7 +23,7 @@ async function ensure() {
   ready = true
 }
 
-export type SecretKind = 'bind' | 'devkey' | 'nonce' | 'login' | 'apikey' | 'ratelimit'
+export type SecretKind = 'bind' | 'devkey' | 'nonce' | 'login' | 'apikey' | 'ratelimit' | 'facecap'
 
 export async function putSecret<T>(kind: SecretKind, id: string, data: T, ttlSeconds?: number) {
   await ensure()

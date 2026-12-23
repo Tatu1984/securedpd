@@ -91,6 +91,13 @@ export const enrolBiometrics = action('people.enrolBiometrics', function enrolBi
 export const requestReEnrol = action('people.requestReEnrol', function requestReEnrol(id: string, reason: string) {
   return patch('employees', id, { biometricStatus: 're_enrol' }, { type: 'employee', action: 'BIOMETRIC_RE_ENROL_REQUESTED', reason })
 })
+/** Server-only: an enrolment refused as a possible duplicate identity (audited, sensitive). */
+export const biometricRefused = action('people.biometricRefused', function biometricRefused(id: string, reason: string) {
+  const e = db().employees.find((x) => x.id === id)
+  recordAudit({ action: 'BIOMETRIC_ENROL_REFUSED', entity: { type: 'employee', id, label: e?.name ?? id }, reason, result: 'denied', sensitive: true })
+  return true
+})
+
 export const deleteBiometrics = action('people.deleteBiometrics', function deleteBiometrics(id: string, reason: string) {
   if (!reason.trim()) throw new ValidationError('A reason is required')
   return patch('employees', id, { biometricStatus: 'pending', faceRefs: 0, livenessScore: 0, consentAt: null }, { type: 'employee', action: 'BIOMETRIC_DELETE', reason, sensitive: true })

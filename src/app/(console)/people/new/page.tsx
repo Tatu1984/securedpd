@@ -7,7 +7,7 @@ import { ArrowLeft, ArrowRight, Check, Camera, RefreshCw, ScanFace, ShieldCheck,
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
-import { db, useDB } from '@/securedpd/data/store'
+import { db, useDB, useStore } from '@/securedpd/data/store'
 import { Glass, Pill, Meter, KV, Avatar } from '@/securedpd/ui/kit'
 import { FieldInput } from '@/securedpd/ui/dialogs'
 import { personFields } from '@/securedpd/ui/people-actions'
@@ -16,7 +16,7 @@ import { cn } from '@/lib/utils'
 
 const STEPS = ['Identity', 'Organisation', 'Consent', 'Face capture', 'Device & review'] as const
 
-type Shot = Capture & { img: string | null; pose: string; ok: boolean; reason: string }
+type Shot = Capture & { img: string | null; pose: string; ok: boolean; reason: string; captureId?: string | null }
 
 export default function NewPersonPage() {
   const router = useRouter()
@@ -68,7 +68,16 @@ export default function NewPersonPage() {
           id = emp.id
           setCreatedId(id)
         }
-        await enrolBiometrics(id, shots.filter((s) => s.ok), true)
+        const real = shots.filter((s) => s.ok && s.captureId)
+        if (real.length) {
+          // Real enrolment: the server turns the analysed captures into encrypted templates.
+          const r = await fetch('/api/v1/biometrics/enrol', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ employeeId: id, captureIds: real.map((s) => s.captureId), consent: true }) })
+          const body = await r.json().catch(() => ({}))
+          if (!r.ok) throw new Error(body.error ?? 'Enrolment failed')
+          await useStore.getState().refresh()
+        } else {
+          await enrolBiometrics(id, shots.filter((s) => s.ok), true)
+        }
         setCode(await issueBindingCode(id))
         toast.success(existing ? 'Biometrics re-enrolled' : `${name} created and enrolled`, { description: `${passed} face references stored · consent recorded` })
       } catch (e) {
@@ -183,22 +192,43 @@ function FaceCapture({ name, shots, setShots, thresholds }: { name: string; shot
     }
   }
 
-  const capture = () => {
+  const simulationAvailable = useStore((st) => st.simulationAvailable)
+  const capture = async () => {
     setCapturing(true)
-    setTimeout(() => {
-      let img: string | null = null
-      if (cam === 'on' && video.current) {
-        const c = document.createElement('canvas')
-        c.width = 240; c.height = 180
-        c.getContext('2d')!.drawImage(video.current, 0, 0, 240, 180)
-        img = c.toDataURL('image/jpeg', 0.7)
+    if (cam === 'on' && video.current) {
+      // Real capture: the full frame goes to SecuredPD, which asks the face service; only scores come back.
+      const v = video.current
+      const full = document.createElement('canvas')
+      full.width = v.videoWidth || 640; full.height = v.videoHeight || 480
+      full.getContext('2d')!.drawImage(v, 0, 0, full.width, full.height)
+      const thumb = document.createElement('canvas')
+      thumb.width = 240; thumb.height = 180
+      thumb.getContext('2d')!.drawImage(v, 0, 0, 240, 180)
+      try {
+        const r = await fetch('/api/v1/biometrics/analyze', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ image: full.toDataURL('image/jpeg', 0.92) }) })
+        const body = await r.json()
+        if (!r.ok) throw new Error(body.error ?? 'Analysis failed')
+        setShots((s) => [...s, { img: thumb.toDataURL('image/jpeg', 0.7), pose: poses[s.length % poses.length], quality: body.quality, liveness: body.liveness, ok: body.ok, reason: body.reason, captureId: body.captureId }])
+      } catch (e) {
+        toast.error('Could not analyse the photo', { description: (e as Error).message })
+      } finally {
+        setCapturing(false)
       }
+      return
+    }
+    if (!simulationAvailable) {
+      setCapturing(false)
+      toast.error('A camera is needed to enrol', { description: 'Simulated captures are turned off on this server' })
+      return
+    }
+    // Demo capture station (no camera): simulated scores, and no face template is created.
+    setTimeout(() => {
       const roll = Math.random()
       const quality = roll < 0.18 ? 0.35 + Math.random() * 0.2 : 0.72 + Math.random() * 0.26
       const liveness = roll > 0.92 ? 0.4 + Math.random() * 0.2 : 0.78 + Math.random() * 0.2
       const ok = quality >= thresholds.quality && liveness >= thresholds.liveness
-      const reason = ok ? 'Passed' : quality < thresholds.quality ? 'Low light / blur' : 'Liveness check failed (possible photo or screen)'
-      setShots((s) => [...s, { img, pose: poses[s.length % poses.length], quality, liveness, match: 0.1 + Math.random() * 0.2, ok, reason }])
+      const reason = ok ? 'Passed (simulated)' : quality < thresholds.quality ? 'Low light / blur' : 'Liveness check failed (possible photo or screen)'
+      setShots((s) => [...s, { img: null, pose: poses[s.length % poses.length], quality, liveness, match: 0.1 + Math.random() * 0.2, ok, reason, captureId: null }])
       setCapturing(false)
     }, 700)
   }

@@ -6,6 +6,7 @@ import { storeBindingCode, checkBindingCode, storeDeviceKey, issueNonce, openDev
 import { startLogin, collect, pendingFor, decide, findAccount } from '@/securedpd/server/login-requests'
 import { requireSession, requireDevice, requireCaller, viewerOf, visible } from '@/securedpd/server/caller'
 import { storeApiKey } from '@/securedpd/server/api-keys'
+import { deleteTemplates, deleteCaptures } from '@/securedpd/server/biometrics'
 import { action } from '@/securedpd/data/action'
 import { recordAudit } from '@/securedpd/data/store'
 import type { Device } from '@/securedpd/data/types'
@@ -162,6 +163,8 @@ export async function POST(req: NextRequest, { params }: Ctx) {
       const c = await requireCaller(req, { allowBlocked: name === 'audit.requestBreakGlass' })
       let ctx = c.kind === 'device' ? contextFor(req, c.pid, null, c) : contextFor(req, c.pid, deviceId(req))
       let internal = false
+      // Enrolment with browser-supplied scores is the demo path (no camera); real enrolment is /api/v1/biometrics.
+      if (name === 'people.enrolBiometrics' && !simulationEnabled()) throw fail('Enrol through the camera: simulated captures are turned off on this server', 'permission')
       if (name.startsWith('sim.')) {
         // Simulated cameras, gates and sign-ins act as the system, not as whoever has a console open.
         if (c.kind === 'device' || !simulationEnabled()) throw fail('The simulation is turned off on this server', 'permission')
@@ -175,6 +178,12 @@ export async function POST(req: NextRequest, { params }: Ctx) {
       // Binding codes are shown to the administrator once; only a salted hash is kept, outside the shared state.
       if (name === 'people.issueBindingCode') await storeBindingCode(String(args[0]), String((result as { code: string }).code), personaOf(c.pid)?.name ?? c.pid)
       // API keys likewise: the secret goes back to the creator once; only its hash is kept.
+      if (name === 'people.deleteBiometrics') await deleteTemplates(String(args[0]))
+      if (name === 'vehicles.manualDecision') {
+        // The review is decided: its face crops are no longer needed.
+        const ids = await readState((d) => (d.vehicleSessions.find((x) => x.id === args[0])?.occupants ?? []).map((o) => o.captureId).filter((x): x is string => !!x))
+        await deleteCaptures(ids)
+      }
       if (name === 'ops.createApiKey') await storeApiKey(String((result as { secret: string }).secret), String((result as { key: { id: string } }).key.id))
       return NextResponse.json({ result: result ?? null, ...payload })
     }

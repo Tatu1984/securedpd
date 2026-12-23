@@ -78,7 +78,22 @@ function startScheduler() {
     const did = Object.entries(r).filter(([, v]) => (typeof v === 'number' ? v > 0 : v && typeof v === 'object' && Object.values(v).some((x) => Number(x) > 0)))
     if (did.length) console.log('[securedpd] jobs:', JSON.stringify(Object.fromEntries(did)))
   }).catch((e) => console.error('[securedpd] jobs failed', e))
-  global.__spdJobs = setInterval(tick, 30_000)
+  // Biometric housekeeping outside the shared state: templates of people with no enrolled references (deleted
+  // biometrics, retention purge) are removed, and review crops older than their retention are deleted.
+  const biometrics = async () => {
+    try {
+      const { allTemplates, deleteStaleTemplates, purgeCaptures } = await import('./biometrics')
+      if (!process.env.SPD_BIOMETRIC_KEY) return
+      const d = useStore.getState().db as DBState
+      const enrolled = new Set(d.employees.filter((e) => e.faceRefs > 0 && !e.deletedAt).map((e) => e.id))
+      for (const id of new Set((await allTemplates()).map((t) => t.employeeId))) if (!enrolled.has(id)) await deleteStaleTemplates(id)
+      const days = d.settings.retention.find((r) => r.category === 'Gate captures')?.days ?? 30
+      await purgeCaptures(days)
+    } catch (e) {
+      console.error('[securedpd] biometric housekeeping failed', e)
+    }
+  }
+  global.__spdJobs = setInterval(() => { tick(); biometrics() }, 30_000)
   setTimeout(tick, 2_000)
 }
 
@@ -104,6 +119,11 @@ async function upgrade() {
     const now = new Date().toISOString()
     after = { ...after, ipRules: [...after.ipRules, { id: 'ip-loopback', createdAt: now, updatedAt: now, cidr: '127.0.0.0/8', label: 'This computer (local demo)', addedBy: 'SecuredPD upgrade' }] }
     notes.push('loopback allowlist rule')
+  }
+  // Face crops kept for gate reviews have their own retention.
+  if (!after.settings.retention.some((r) => r.category === 'Gate captures')) {
+    after = { ...after, settings: { ...after.settings, retention: [...after.settings.retention, { category: 'Gate captures', days: 30, legalHold: false }] } }
+    notes.push('retention category Gate captures')
   }
   if (after === before) return
   const newVer = mem.version + 1

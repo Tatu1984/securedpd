@@ -142,6 +142,8 @@ export interface Occupant {
   quality: number
   status: OccupantStatus
   note?: string
+  /** Encrypted face crop kept for the officer's review (unverified faces only); deleted when decided. */
+  captureId?: string | null
 }
 export type VehicleSessionStatus = 'allowed' | 'manual_review' | 'denied' | 'manual_approved' | 'exited'
 export interface VehicleSession extends Base {

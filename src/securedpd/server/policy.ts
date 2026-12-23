@@ -43,7 +43,7 @@ export const ACTION_POLICY: Record<string, Policy> = {
   'people.markDeviceLost': { modules: [EMP], scope: (a, d, me) => sameDept(d, me, deviceUser(d, a[0])), self: (a, d, me) => deviceUser(d, a[0]) === me.employeeId },
   'people.endSession': { modules: [EMP, AUD], scope: (a, d, me) => sameDept(d, me, sessionUser(d, a[0])), self: (a, d, me) => sessionUser(d, a[0]) === me.employeeId },
   'people.endAllSessions': { modules: [EMP, AUD], scope: (a, d, me) => sameDept(d, me, a[0]), self: (a, _d, me) => a[0] === me.employeeId },
-  'people.bindDevice': 'system',
+  'people.bindDevice': 'system', 'people.biometricRefused': 'system',
   // zones, rules, schedules, plans
   ...Object.fromEntries(['createZone', 'updateZone', 'deleteZone', 'createRule', 'updateRule', 'deleteRule', 'setRuleEnabled', 'approveRule', 'createSchedule', 'updateSchedule', 'deleteSchedule', 'createHoliday', 'deleteHoliday', 'createAccessPoint', 'deleteAccessPoint', 'revokeGrant'].map((n) => [`access.${n}`, full(ZONES)])),
   'plans.create': full(ZONES), 'plans.update': full(ZONES), 'plans.delete': full(ZONES), 'plans.saveLayout': full(ZONES),
