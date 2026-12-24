@@ -1,36 +1,44 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# SecuredPD
 
-## Getting Started
+The Integrated Institutional Security & Access Management Platform: gates and number plates, faces and liveness,
+CCTV analytics, doors and offline stations, visitors, emergency mustering, and a full audit trail.
 
-First, run the development server:
+This repo is the **front end**: the operator console (13 modules), the gate station and door station screens,
+the employee phone app (`/app`), the workstation simulator and visitor passes (`/pass/[id]`).
+All data comes from the **SecuredPD API** in the [`securedpd-api`](https://github.com/Tatu1984/securedpd-api) repo.
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+## How the two fit together
+
+```
+Browser ──► console (this repo)  ──/api/* pass-through──►  SecuredPD API (securedpd-api)  ──►  Postgres (Neon)
+                                  src/app/api/[...path]                 ▲
+                                                                       └── AI services, edge agents, HRMS, SIEM (API keys)
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+- Every `/api/*` request goes to `SPD_API_URL` unchanged, so browsers only talk to the console's address:
+  sign-in cookies stay first-party and live updates (SSE) stream through.
+- The console passes the browser's IP to the API with `SPD_EDGE_TOKEN`, a secret both sides share.
+- Business rules (`src/securedpd/{data,services,sim,lib}`) are owned by the API repo. This repo keeps an exact copy,
+  because in the browser each action becomes a call to the API. After changing them in the API repo, run
+  `pnpm sync-shared` here; `pnpm check-shared` fails if the copies differ.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Run locally
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+Start the API first (see its README), then:
 
-## Learn More
+```bash
+pnpm install
+cp .env.example .env     # SPD_API_URL=http://localhost:4100 and the API's SPD_EDGE_TOKEN
+pnpm dev                 # http://localhost:3100
+```
 
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+Checks: `pnpm typecheck`, `pnpm lint`, `pnpm check-shared`.
 
 ## Deploy on Vercel
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+Import this repo as its own Vercel project (framework: Next.js) and set `SPD_API_URL` (the API project's
+production URL) and `SPD_EDGE_TOKEN`. Every push to `main` deploys.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## Documents
+
+`docs/securedpd/`: ROADMAP (phases and QA), USER_MANUAL, ADMIN_GUIDE, CLIENT_DEMO (the demo script).

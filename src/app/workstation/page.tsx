@@ -2,7 +2,7 @@
 
 import * as React from 'react'
 import { useSearchParams } from 'next/navigation'
-import { Smartphone, KeyRound, Lock, Loader2, Fingerprint, Check, X, Monitor, ShieldCheck } from 'lucide-react'
+import { Smartphone, KeyRound, Lock, Loader2, X, Monitor, ShieldCheck } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -30,7 +30,7 @@ function Sim() {
   React.useEffect(() => { const t = setInterval(() => setClock(new Date()), 1000); return () => clearInterval(t) }, [])
   const signedIn = useStore((s) => s.signedIn)
   useBootstrap()
-  React.useEffect(() => { if (hydrated && !signedIn) location.href = '/login?next=/workstation' }, [hydrated, signedIn])
+  React.useEffect(() => { if (hydrated && !signedIn) location.href = new URL('/login?next=/workstation', location.origin).href }, [hydrated, signedIn])
   React.useEffect(() => { const t = setInterval(() => { const s = useStore.getState(); if (s.signedIn && !document.hidden) s.refresh().catch(() => {}) }, 20_000); return () => clearInterval(t) }, [])
   // When the phone approves, the workstation unlocks (its status turns in_use); say so once.
   const approvedCh = useStore((st) => (chId ? st.db?.challenges.find((c) => c.id === chId && c.status === 'approved') : undefined))
@@ -68,8 +68,8 @@ function Sim() {
 
       <div className="grid min-h-screen lg:grid-cols-[1fr_380px]">
         <div className="flex flex-col items-center justify-center p-8">
-          <div className="text-7xl font-light tracking-tight">{clock.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: false })}</div>
-          <div className="mt-1 text-white/70">{clock.toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })}</div>
+          <div className="text-7xl font-light tracking-tight" suppressHydrationWarning>{clock.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: false })}</div>
+          <div className="mt-1 text-white/70" suppressHydrationWarning>{clock.toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })}</div>
 
           {ws.status === 'in_use' && user ? (
             <div className="mt-12 flex flex-col items-center gap-3">

@@ -24,7 +24,6 @@ export default function ZoneDetail() {
   const presence = useDB((d) => d.presence.filter((p) => p.zoneId === id))
   const owner = useDB((d) => d.departments.find((x) => x.id === z?.ownerDeptId))
   const history = useDB((d) => d.audit.filter((a) => a.entity.id === id || aps.some((x) => x.id === a.entity.id)))
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   const allowed = useDB(() => (z ? whoHasAccess(z.id).map((x) => x.e.id) : []))
   if (!z) return <Empty title="Zone not found" action={<Button variant="outline" onClick={() => router.push('/zones')}>Back</Button>} />
   return (

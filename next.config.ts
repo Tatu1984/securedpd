@@ -1,26 +1,11 @@
 import type { NextConfig } from 'next'
 
-// Get allowed origins from environment or use defaults
-const getAllowedOrigins = () => {
-  const origins = process.env.ALLOWED_ORIGINS
-  if (origins) {
-    return origins.split(',').map(o => o.trim())
-  }
-  // Default origins for development
-  if (process.env.NODE_ENV !== 'production') {
-    return ['http://localhost:3000', 'http://127.0.0.1:3000']
-  }
-  // In production, require explicit configuration
-  return []
-}
-
 const nextConfig: NextConfig = {
-  // A second instance from the same folder (the disaster-recovery drill) builds into its own directory.
+  // SecuredPD console, stations and phone app. All data comes from the SecuredPD API (securedpd-api repo) through
+  // the /api pass-through in src/app/api/[...path]; set SPD_API_URL to its address.
   distDir: process.env.NEXT_DIST_DIR || '.next',
   reactCompiler: true,
-  output: 'standalone',
-  // Live camera video (edge HLS uploads) is runtime data, never part of the build.
-  outputFileTracingExcludes: { '*': ['.edge-hls/**'] },
+  output: process.env.VERCEL ? undefined : 'standalone',
   experimental: {
     serverActions: {
       bodySizeLimit: '2mb',
@@ -44,10 +29,6 @@ const nextConfig: NextConfig = {
     ],
   },
   async headers() {
-    const corsOrigin = process.env.NODE_ENV === 'production'
-      ? (process.env.NEXT_PUBLIC_APP_URL || 'https://sparking.io')
-      : 'http://localhost:3000'
-
     return [
       {
         // Security headers for all routes. The phone app (/app) may be framed by our own pages only
@@ -57,7 +38,7 @@ const nextConfig: NextConfig = {
           { key: 'X-Frame-Options', value: 'SAMEORIGIN' },
           { key: 'X-Content-Type-Options', value: 'nosniff' },
           { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
-          { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=(self)' },
+          { key: 'Permissions-Policy', value: 'camera=(self), microphone=(), geolocation=(self)' },
           {
             key: 'Content-Security-Policy',
             value: [
@@ -77,25 +58,6 @@ const nextConfig: NextConfig = {
               "form-action 'self'",
             ].join('; '),
           },
-        ],
-      },
-      {
-        // Mobile API: allow any origin (Bearer token auth, no cookies)
-        source: '/api/mobile/:path*',
-        headers: [
-          { key: 'Access-Control-Allow-Origin', value: '*' },
-          { key: 'Access-Control-Allow-Methods', value: 'GET,DELETE,PATCH,POST,PUT,OPTIONS' },
-          { key: 'Access-Control-Allow-Headers', value: 'Content-Type, Authorization' },
-        ],
-      },
-      {
-        // Web API: specific origin with credentials
-        source: '/api/:path*',
-        headers: [
-          { key: 'Access-Control-Allow-Credentials', value: 'true' },
-          { key: 'Access-Control-Allow-Origin', value: corsOrigin },
-          { key: 'Access-Control-Allow-Methods', value: 'GET,DELETE,PATCH,POST,PUT,OPTIONS' },
-          { key: 'Access-Control-Allow-Headers', value: 'X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version, Authorization, X-API-Key' },
         ],
       },
     ]

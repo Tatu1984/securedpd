@@ -70,3 +70,7 @@ face-service/models/
 # Encrypted database backups (scripts/backup) never go in git
 backups/
 .next-*/
+
+# Local demo builds (securedpd-api/scripts/demo.sh), extra build dirs, dev logs
+/.next-*/
+.next-dev-*.log

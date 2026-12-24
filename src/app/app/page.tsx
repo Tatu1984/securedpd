@@ -55,7 +55,7 @@ export default function EmployeeApp() {
   return (
     <div className="min-h-screen bg-[radial-gradient(ellipse_at_top,#fff4ec,#f6f5f2)] py-0 sm:py-8">
       <div className="relative mx-auto flex h-[100dvh] w-full max-w-[400px] flex-col overflow-hidden bg-background sm:h-[820px] sm:rounded-[44px] sm:border-[10px] sm:border-slate-900 sm:shadow-2xl">
-        <div className="flex items-center justify-between px-5 pt-3 pb-1 text-[11px] font-semibold"><span>{time(nowIso())}</span><span className="h-5 w-24 rounded-full bg-slate-900 max-sm:hidden" /><span>5G · 92%</span></div>
+        <div className="flex items-center justify-between px-5 pt-3 pb-1 text-[11px] font-semibold"><span suppressHydrationWarning>{time(nowIso())}</span><span className="h-5 w-24 rounded-full bg-slate-900 max-sm:hidden" /><span>5G · 92%</span></div>
         {!binding || lostCredential || !me ? <BindScreen revoked={lostCredential} onBound={(b) => { setRevoked(null); setB(b) }} onReset={unbind} /> : (
           <>
             <div className="flex items-center gap-3 px-5 pt-2 pb-3">
@@ -197,7 +197,6 @@ function BindScreen({ onBound, onReset, revoked }: { onBound: (b: Binding) => vo
 }
 
 function PassTab({ meId }: { meId: string }) {
-  const zones = useDB((d) => d.zones.filter((z) => !z.deletedAt && z.classification !== 'private'))
   const aps = useDB((d) => d.accessPoints.filter((a) => !a.deletedAt))
   const [left, setLeft] = React.useState(30)
   const [token, setToken] = React.useState(() => uid('tok'))

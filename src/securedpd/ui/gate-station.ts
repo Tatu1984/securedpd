@@ -11,7 +11,7 @@ export async function openGateStation(gateId: string) {
     const r = await fetch('/api/v1/gate-camera/pair', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ gateId }) })
     const b = await r.json()
     if (!r.ok) throw new Error(b.error ?? 'Could not pair a gate station')
-    const url = `/gate-station#k=${encodeURIComponent(b.secret)}&gate=${encodeURIComponent(b.gateId)}`
+    const url = new URL(`/gate-station#k=${encodeURIComponent(b.secret)}&gate=${encodeURIComponent(b.gateId)}`, location.origin).href
     if (win) win.location.href = url
     else window.location.href = url
     toast.success(`Gate station opened for ${b.gateName}`, { description: 'Its key is listed in Settings → API keys as “Gate station · …”.' })
@@ -28,7 +28,7 @@ export async function openDoorStation(accessPointId: string) {
     const r = await fetch('/api/v1/door-station/pair', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ accessPointId }) })
     const b = await r.json()
     if (!r.ok) throw new Error(b.error ?? 'Could not pair a door station')
-    const url = `/door-station#k=${encodeURIComponent(b.secret)}&door=${encodeURIComponent(b.accessPointId)}`
+    const url = new URL(`/door-station#k=${encodeURIComponent(b.secret)}&door=${encodeURIComponent(b.accessPointId)}`, location.origin).href
     if (win) win.location.href = url
     else window.location.href = url
     toast.success(`Door station opened for ${b.name}`, { description: 'Its key is listed in Settings → API keys as “Door station · …”.' })

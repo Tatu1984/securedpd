@@ -128,7 +128,7 @@ function handleAuthLost() {
   stopLive()
   useStore.setState({ signedIn: false, db: null, version: 0 })
   if (isBrowser && !location.pathname.startsWith('/login') && !location.pathname.startsWith('/pass')) {
-    location.href = '/login?ended=1'
+    location.href = new URL('/login?ended=1', location.origin).href
   }
 }
 

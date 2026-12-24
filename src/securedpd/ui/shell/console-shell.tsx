@@ -137,7 +137,7 @@ function IpBlocked({ ip }: { ip: string }) {
             <Button type="submit" disabled={busy || !reason.trim()} className="w-full">Request break-glass access</Button>
           </form>
         )}
-        <button className="mt-4 text-xs text-muted-foreground underline" onClick={() => signOut().then(() => { location.href = '/login' })}>Sign out</button>
+        <button className="mt-4 text-xs text-muted-foreground underline" onClick={() => signOut().then(() => { location.href = new URL('/login', location.origin).href })}>Sign out</button>
       </div>
     </div>
   )

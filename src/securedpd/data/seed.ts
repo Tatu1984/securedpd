@@ -94,7 +94,7 @@ export function buildSeed(now = Date.now()): { db: DBState; personas: Persona[] 
   const base = (id: string, createdAgo = 90 * D) => ({ id, createdAt: ago(createdAgo), updatedAt: ago(int(1, 20) * D), deletedAt: null, deletedBy: null, deleteReason: null })
 
   // ---------- departments ----------
-  const departments: Department[] = DEPTS.map(([name, code, color, floor], i) => ({ ...base(`dep-${code.toLowerCase()}`, 800 * D), name, code, color, floor, parentId: null, headId: null, }))
+  const departments: Department[] = DEPTS.map(([name, code, color, floor]) => ({ ...base(`dep-${code.toLowerCase()}`, 800 * D), name, code, color, floor, parentId: null, headId: null, }))
   departments.push({ ...base('dep-sec-gate', 700 * D), name: 'Gate & Perimeter', code: 'SEC-GP', color: '#f87171', floor: 'Gates', parentId: 'dep-sec', headId: null })
   departments.push({ ...base('dep-fin-ap', 700 * D), name: 'Accounts Payable', code: 'FIN-AP', color: '#fb923c', floor: 'Tower A · 3', parentId: 'dep-fin', headId: null })
 
@@ -375,7 +375,7 @@ export function buildSeed(now = Date.now()): { db: DBState; personas: Persona[] 
     const zone = z.classification === 'private' ? zones[3] : z
     presence.push({ ...base(`pr-${e.id}`, int(1, 120) * M), personId: e.id, visitId: null, zoneId: zone.id, at: ago(int(1, 120) * M), ...pick([{ confidence: 'confirmed', source: 'Access point' }, { confidence: 'confirmed', source: 'Face camera' }, { confidence: 'detected', source: 'Face camera' }, { confidence: 'detected', source: 'BLE beacon' }, { confidence: 'estimated', source: 'Wi-Fi' }] as const) })
   })
-  visits.filter((v) => v.status === 'checked_in').forEach((v, k) => presence.push({ ...base(`pr-v-${v.id}`, 20 * M), personId: null, visitId: v.id, zoneId: v.zoneIds[1] ?? v.zoneIds[0], at: ago(int(2, 60) * M), confidence: 'detected', source: 'Face camera' }))
+  visits.filter((v) => v.status === 'checked_in').forEach((v) => presence.push({ ...base(`pr-v-${v.id}`, 20 * M), personId: null, visitId: v.id, zoneId: v.zoneIds[1] ?? v.zoneIds[0], at: ago(int(2, 60) * M), confidence: 'detected', source: 'Face camera' }))
 
   // ---------- incidents ----------
   const incT = (title: string, type: Incident['type'], severity: Incident['severity'], status: Incident['status'], zoneCode: string, camIdx: number, persons: string[], agoMs: number, desc: string): Incident => {

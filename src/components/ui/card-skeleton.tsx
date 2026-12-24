@@ -24,7 +24,7 @@ export function CardSkeleton({
       )}
       <CardContent className="space-y-3">
         {Array.from({ length: contentLines }).map((_, i) => (
-          <Skeleton key={i} className="h-4 w-full" style={{ width: `${85 + Math.random() * 15}%` }} />
+          <Skeleton key={i} className="h-4 w-full" style={{ width: `${85 + ((i * 37) % 15)}%` }} />
         ))}
       </CardContent>
     </Card>
