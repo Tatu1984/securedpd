@@ -87,6 +87,26 @@ export const markExit = action('vehicles.markExit', function markExit(id: string
   return patch('vehicleSessions', id, { status: 'exited', exitAt: nowIso() }, { type: 'vehicle_session', label: `${s.plate}`, action: 'VEHICLE_EXIT' })
 })
 
+/**
+ * A vehicle leaving through a gate camera: its plate closes the open entry (allowed or officer-approved, not yet
+ * exited) and frees its bay. A plate with no entry on record still gets an exit record, flagged as such.
+ */
+export const recordGateExit = action('vehicles.recordGateExit', function recordGateExit(input: { plate: string; plateConfidence: number; gateId: string }) {
+  const plate = normPlate(input.plate)
+  const open = db().vehicleSessions
+    .filter((x) => plateKey(x.plate) === plateKey(plate) && (x.status === 'allowed' || x.status === 'manual_approved') && !x.exitAt)
+    .sort((a, b) => b.at.localeCompare(a.at))[0]
+  if (open) {
+    const done = markExit(open.id) as VehicleSession
+    return { id: open.id, plate: open.plate, status: 'exited' as const, reasons: [] as string[], bayId: open.bayId, enteredAt: open.at, exitAt: done.exitAt, matched: true }
+  }
+  const now = nowIso()
+  const v = db().vehicles.find((x) => !x.deletedAt && plateKey(x.plate) === plateKey(plate))
+  const s: VehicleSession = { id: uid('vs'), createdAt: now, updatedAt: now, vehicleId: v?.id ?? null, plate, plateConfidence: input.plateConfidence, gateId: input.gateId, at: now, direction: 'out', occupants: [], status: 'exited', reasons: ['No entry on record for this plate'], decidedBy: 'SecuredPD (automatic)', decisionNote: null, bayId: null, image: 1, exitAt: now }
+  insert('vehicleSessions', s, { type: 'vehicle_session', label: plate, action: 'VEHICLE_EXIT' })
+  return { id: s.id, plate, status: 'exited' as const, reasons: s.reasons, bayId: null, enteredAt: null, exitAt: now, matched: false }
+})
+
 // ---------- register ----------
 export const createVehicle = action('vehicles.createVehicle', function createVehicle(v: { plate: string; make: string; model: string; color: string; kind: Vehicle['kind']; ownerIds: string[]; validTill: string; parkingAreaId: string; schedule: Vehicle['schedule'] }) {
   const plate = normPlate(v.plate)

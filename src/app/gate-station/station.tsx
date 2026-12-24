@@ -19,7 +19,8 @@ interface Result {
   reason?: string
   plates: { text: string; confidence: number; box: { x1: number; y1: number; x2: number; y2: number } | null }[]
   face: { quality: number; liveness: number; box: Box } | null
-  session?: { id: string; plate: string; status: string; reasons: string[]; bay: string | null; driver: { status: string } | null }
+  direction?: 'in' | 'out'
+  session?: { id: string; plate: string; status: string; reasons: string[]; bay: string | null; driver: { status: string } | null; matched?: boolean }
 }
 
 async function toJpeg(blob: Blob, max: number): Promise<string> {
@@ -108,6 +109,7 @@ function Station({ pairing, onUnpair }: { pairing: Pairing; onUnpair: () => void
     return () => { urls.forEach((u) => URL.revokeObjectURL(u)); urls = [] }
   }, [auth])
 
+  const [lane, setLane] = React.useState<'in' | 'out'>('in')
   const reset = () => { setPlate(null); setDriver(null); setRes(null); setError(null) }
   const load = async (which: 'plate' | 'driver', blob: Blob, name: string) => {
     try {
@@ -125,7 +127,7 @@ function Station({ pairing, onUnpair }: { pairing: Pairing; onUnpair: () => void
     if (!plate) return
     setBusy(true); setError(null)
     try {
-      const r = await fetch('/api/v1/gate-camera/capture', { method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify({ gateId: pairing.gateId, plateImage: plate.data, driverImage: driver?.data ?? null }) })
+      const r = await fetch('/api/v1/gate-camera/capture', { method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify({ gateId: pairing.gateId, direction: lane, plateImage: plate.data, driverImage: lane === 'in' ? driver?.data ?? null : null }) })
       const b = await r.json()
       if (!r.ok) throw new Error(b.error ?? 'The gate could not process the vehicle')
       setRes(b)
@@ -139,6 +141,9 @@ function Station({ pairing, onUnpair }: { pairing: Pairing; onUnpair: () => void
         <div className="grid size-9 place-items-center rounded-lg bg-gradient-to-br from-orange-500 to-rose-600 font-bold">S</div>
         <div><div className="text-xs tracking-[0.2em] text-slate-400 uppercase">SecuredPD · Gate station</div><div className="text-lg font-semibold">{gate?.name ?? pairing.gateId}</div></div>
         <span className="ml-3 rounded-full border border-sky-400/30 bg-sky-400/10 px-2.5 py-0.5 text-[11px] font-medium text-sky-300">POC · cameras replaced by uploaded captures</span>
+        <div className="ml-6 flex rounded-lg border border-white/15 p-0.5 text-sm" role="group" aria-label="Lane">
+          {(['in', 'out'] as const).map((k) => <button key={k} onClick={() => { setLane(k); reset() }} className={cn('rounded-md px-3 py-1', lane === k ? 'bg-orange-600 text-white' : 'text-slate-400 hover:text-slate-200')}>{k === 'in' ? 'Entry lane' : 'Exit lane'}</button>)}
+        </div>
         <div className="ml-auto flex items-center gap-4 text-sm">
           <span className={cn('flex items-center gap-1.5', online ? 'text-emerald-400' : online === false ? 'text-rose-400' : 'text-slate-400')}>{online === false ? <WifiOff className="size-4" /> : <Wifi className="size-4" />}{online ? 'Connected' : online === false ? 'Offline' : 'Connecting…'}</span>
           <span className="font-mono text-lg tabular-nums">{clock.toLocaleTimeString('en-GB')}</span>
@@ -176,7 +181,7 @@ function Station({ pairing, onUnpair }: { pairing: Pairing; onUnpair: () => void
           )}
         </section>
 
-        <BarrierDisplay status={status} res={res} busy={busy} error={error} />
+        <BarrierDisplay status={status} res={res} busy={busy} error={error} lane={lane} />
       </main>
     </div>
   )
@@ -211,17 +216,18 @@ function Feed({ title, icon: Icon, slot, onFile, onClear, boxes }: { title: stri
   )
 }
 
-function BarrierDisplay({ status, res, busy, error }: { status?: string; res: Result | null; busy: boolean; error: string | null }) {
+function BarrierDisplay({ status, res, busy, error, lane }: { status?: string; res: Result | null; busy: boolean; error: string | null; lane: 'in' | 'out' }) {
   const s = res?.session
-  const look = busy ? { tone: 'border-sky-400/40 bg-sky-500/10', icon: Loader2, spin: true, title: 'Checking vehicle…', text: 'Reading the number plate and the driver’s face.' }
+  const look = busy ? { tone: 'border-sky-400/40 bg-sky-500/10', icon: Loader2, spin: true, title: 'Checking vehicle…', text: lane === 'out' ? 'Reading the number plate.' : 'Reading the number plate and the driver’s face.' }
     : error ? { tone: 'border-rose-400/40 bg-rose-500/10', icon: ShieldX, spin: false, title: 'Gate error', text: error }
     : res && !res.sent ? { tone: 'border-amber-400/40 bg-amber-500/10', icon: ShieldAlert, spin: false, title: 'Plate not readable', text: res.reason ?? '' }
+    : status === 'exited' ? (s?.matched ? { tone: 'border-emerald-400/50 bg-emerald-500/15', icon: ShieldCheck, spin: false, title: 'Goodbye', text: s?.bay ? `Barrier opening. Bay ${s.bay} is now free. Drive safely.` : 'Barrier opening. Drive safely.' } : { tone: 'border-amber-400/50 bg-amber-500/15', icon: ShieldAlert, spin: false, title: 'Exit recorded', text: 'No entry on record for this vehicle: Security has been notified in the gate log.' })
     : status === 'allowed' ? { tone: 'border-emerald-400/50 bg-emerald-500/15', icon: ShieldCheck, spin: false, title: 'Welcome', text: s?.bay ? `Barrier opening. Please proceed to bay ${s.bay}.` : 'Barrier opening. Please proceed.' }
     : status === 'denied' ? { tone: 'border-rose-400/50 bg-rose-500/15', icon: ShieldX, spin: false, title: 'Entry refused', text: 'Please reverse safely and contact Security.' }
     : status === 'manual_review' ? { tone: 'border-amber-400/50 bg-amber-500/15', icon: ShieldAlert, spin: false, title: 'Please wait', text: 'A security officer is checking your vehicle.' }
-    : { tone: 'border-white/10 bg-white/[0.03]', icon: CarFront, spin: false, title: 'Waiting for vehicle', text: 'Stop at the barrier.' }
+    : { tone: 'border-white/10 bg-white/[0.03]', icon: CarFront, spin: false, title: 'Waiting for vehicle', text: lane === 'out' ? 'Exit lane: stop at the barrier.' : 'Stop at the barrier.' }
   const Icon = look.icon
-  const open = status === 'allowed' && !busy
+  const open = (status === 'allowed' || status === 'exited') && !busy
   return (
     <aside className={cn('flex flex-col rounded-3xl border p-6 transition-colors', look.tone)}>
       <div className="text-xs tracking-[0.2em] text-slate-400 uppercase">Barrier display</div>

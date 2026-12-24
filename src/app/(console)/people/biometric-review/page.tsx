@@ -40,7 +40,7 @@ export default function BiometricReview() {
         <Glass className="mb-4 flex items-center gap-3 p-4">
           <AlertTriangle className="size-5 text-warn" />
           <div className="flex-1 text-sm"><b>{lowConf.length} vehicle{lowConf.length > 1 ? 's are' : ' is'} held at the gate</b> because of low-confidence faces (poor light or partial faces).</div>
-          <Button size="sm" variant="outline" onClick={() => router.push('/vehicles?status=manual_review')}>Review at gate</Button>
+          <Button size="sm" variant="outline" onClick={() => router.push('/vehicles?view=review')}>Review at gate</Button>
         </Glass>
       )}
 

@@ -1,6 +1,7 @@
 'use client'
 
 import * as React from 'react'
+import { dts } from '@/securedpd/lib/format'
 import Link from 'next/link'
 import { Camera, CarFront, ImagePlus, Images, Loader2, ScanFace, Send, X, ExternalLink, PlayCircle, MonitorSmartphone } from 'lucide-react'
 import { toast } from 'sonner'
@@ -25,7 +26,8 @@ interface Result {
   reason?: string
   plates: { text: string; confidence: number; box: { x1: number; y1: number; x2: number; y2: number } | null }[]
   face: { quality: number; liveness: number; box: { x: number; y: number; w: number; h: number } } | null
-  session?: { id: string; plate: string; status: string; reasons: string[]; bay: string | null; driver: { personId: string | null; status: string; confidence: number } | null }
+  direction?: 'in' | 'out'
+  session?: { id: string; plate: string; status: string; reasons: string[]; bay: string | null; driver: { personId: string | null; status: string; confidence: number } | null; enteredAt?: string | null; exitAt?: string; matched?: boolean }
 }
 
 const sampleUrl = (f: string) => `/api/v1/gate-camera/samples/${f.split('/').map(encodeURIComponent).join('/')}`
@@ -48,6 +50,7 @@ export default function GateCamerasPage() {
   const [plate, setPlate] = React.useState<Slot>(null)
   const [driver, setDriver] = React.useState<Slot>(null)
   const [busy, setBusy] = React.useState(false)
+  const [dir, setDir] = React.useState<'in' | 'out'>('in')
   const [result, setResult] = React.useState<Result | null>(null)
   const [expect, setExpect] = React.useState<string | null>(null)
   const [samples, setSamples] = React.useState<Samples | null>(null)
@@ -82,7 +85,7 @@ export default function GateCamerasPage() {
     if (!plate) return
     setBusy(true)
     try {
-      const r = await fetch('/api/v1/gate-camera/capture', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ gateId, plateImage: plate.data, driverImage: driver?.data ?? null }) })
+      const r = await fetch('/api/v1/gate-camera/capture', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ gateId, direction: dir, plateImage: plate.data, driverImage: dir === 'in' ? driver?.data ?? null : null }) })
       const body = await r.json()
       if (!r.ok) throw new Error(body.error ?? 'The gate could not read the images')
       setResult(body)
@@ -104,6 +107,9 @@ export default function GateCamerasPage() {
               <SelectTrigger className="w-64"><SelectValue placeholder="Gate" /></SelectTrigger>
               <SelectContent>{gates.map((g) => <SelectItem key={g.id} value={g.id}>{g.name}</SelectItem>)}</SelectContent>
             </Select>
+            <div className="flex rounded-lg border p-0.5" role="group" aria-label="Lane">
+              {(['in', 'out'] as const).map((k) => <button key={k} onClick={() => { setDir(k); setResult(null); setExpect(null) }} className={cn('rounded-md px-3 text-sm', dir === k ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-muted')}>{k === 'in' ? 'Entry' : 'Exit'}</button>)}
+            </div>
             <Button onClick={() => openGateStation(gateId)}><MonitorSmartphone className="size-4" />Open gate station</Button>
           </div>
         }
@@ -123,7 +129,7 @@ export default function GateCamerasPage() {
         <span className="text-xs text-muted-foreground">{!plate ? 'Add the gate camera image first. The driver image is optional (without it the car is held for review).' : busy ? 'Reading plate and face… the first read after start-up takes a few seconds longer.' : 'Images are read and then discarded. Only an unverified face is kept, for the officer’s review.'}</span>
       </div>
 
-      {result && <ResultCard result={result} expect={expect} />}
+      {result && (result.direction === 'out' ? <ExitCard result={result} /> : <ResultCard result={result} expect={expect} />)}
 
       {samples && samples.scenarios.length > 0 && (
         <div className="mt-6 rounded-2xl border bg-card p-4">
@@ -263,6 +269,33 @@ function ResultCard({ result, expect }: { result: Result; expect: string | null 
           </div>
         </div>
       )}
+    </div>
+  )
+}
+
+function ExitCard({ result }: { result: Result }) {
+  const s = result.session
+  if (!result.sent || !s) return <div className="mt-4 rounded-2xl border border-warn/40 bg-warn-bg/40 p-4 text-sm"><Pill tone="warn">Not sent</Pill> <span className="ml-2">{result.reason}</span></div>
+  const mins = s.enteredAt && s.exitAt ? Math.max(0, Math.round((new Date(s.exitAt).getTime() - new Date(s.enteredAt).getTime()) / 60000)) : null
+  return (
+    <div className={cn('mt-4 grid gap-4 rounded-2xl border p-4 md:grid-cols-[1.2fr_1fr_1fr]', s.matched ? 'border-ok/40 bg-ok-bg/40' : 'border-warn/40 bg-warn-bg/40')}>
+      <div>
+        <div className="text-xs text-muted-foreground">Exit</div>
+        <div className="mt-1 flex flex-wrap items-center gap-2"><StatusBadge status="exited" label="Exit recorded" />{s.bay && <Pill tone="ok">Bay {s.bay} freed</Pill>}</div>
+        <div className="mt-2 text-sm">{s.matched ? 'The vehicle’s entry is closed.' : 'No entry on record for this plate: the exit is recorded and flagged.'}</div>
+        <Link href={`/vehicles/sessions/${s.id}`} className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline">Open gate session<ExternalLink className="size-3" /></Link>
+      </div>
+      <div>
+        <div className="text-xs text-muted-foreground">Number plate</div>
+        <div className="mt-1"><span className="mono rounded-md border bg-white px-2 py-1 text-sm font-bold text-black">{s.plate}</span></div>
+        <div className="mt-2 text-xs text-muted-foreground">Read confidence {Math.round((result.plates[0]?.confidence ?? 0) * 100)}%</div>
+      </div>
+      <div className="text-sm">
+        <div className="text-xs text-muted-foreground">Entered · left</div>
+        <div className="mt-1">{s.enteredAt ? dts(s.enteredAt) : '—'}</div>
+        <div>{s.exitAt ? dts(s.exitAt) : '—'}</div>
+        {mins !== null && <div className="mt-1 text-xs text-muted-foreground">Stayed {mins < 60 ? `${mins} min` : `${Math.floor(mins / 60)} h ${mins % 60} min`}</div>}
+      </div>
     </div>
   )
 }

@@ -159,7 +159,7 @@ export default function CommandCentre() {
         </Glass>
 
         <Glass className="p-4">
-          <CardTitle icon={Car} action={<Button size="sm" variant="ghost" onClick={() => router.push('/vehicles?status=manual_review')}>View all</Button>}>Held at gate · needs a decision</CardTitle>
+          <CardTitle icon={Car} action={<Button size="sm" variant="ghost" onClick={() => router.push('/vehicles?view=review')}>View all</Button>}>Held at gate · needs a decision</CardTitle>
           {held.length === 0 && <div className="py-10 text-center text-sm text-muted-foreground">No vehicles waiting. New gate reads appear here.</div>}
           <div className="space-y-2">
             {held.map((s) => (
