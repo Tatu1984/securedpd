@@ -1,4 +1,5 @@
 import { action } from '../data/action'
+import { zonedInstant } from '../data/locale'
 // Cameras, visitors, emergency, digital access, reports and settings services.
 import { db, getActor, getRequestContext, insert, notify, nowIso, patch, recordAudit, softDelete, uid, useStore, ValidationError, PermissionError } from '../data/store'
 import type { ApiKey, Camera, Challenge, DBState, Emergency, ReportRun, ReportSchedule, Settings, Visit, Visitor, Workstation } from '../data/types'
@@ -47,8 +48,9 @@ export const deleteClip = action('ops.deleteClip', function deleteClip(id: strin
 export function passStatus(v: Visit, now = new Date()): { valid: boolean; label: string } {
   if (v.status === 'pending') return { valid: false, label: 'Awaiting host approval' }
   if (['rejected', 'revoked', 'cancelled', 'expired', 'checked_out'].includes(v.status)) return { valid: false, label: v.status === 'checked_out' ? 'Visit completed' : `Pass ${v.status}` }
-  const start = new Date(`${v.date}T${v.start}:00+05:30`)
-  const end = new Date(`${v.date}T${v.end}:00+05:30`)
+  // Visit times are wall-clock times at the campus (the region's time zone).
+  const start = zonedInstant(v.date, v.start)
+  const end = zonedInstant(v.date, v.end)
   if (now > end) return { valid: false, label: 'Pass expired' }
   if (now < new Date(start.getTime() - 60 * 60_000)) return { valid: false, label: `Valid from ${v.start} on ${v.date}` }
   return { valid: true, label: `Valid until ${v.end}` }

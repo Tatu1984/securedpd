@@ -1,6 +1,7 @@
 'use client'
 
 import * as React from 'react'
+import { localeString } from '@/securedpd/lib/format'
 import { useSearchParams } from 'next/navigation'
 import { FileBarChart, Download, FileText, Play, Plus, Pause, Pencil, Trash2, CalendarClock, Send, RefreshCw } from 'lucide-react'
 import { jsPDF } from 'jspdf'
@@ -21,7 +22,7 @@ import { toast } from 'sonner'
 function exportPdf(title: string, rows: Record<string, unknown>[]) {
   const doc = new jsPDF({ orientation: 'landscape' })
   doc.setFontSize(14); doc.text(title, 14, 14)
-  doc.setFontSize(8); doc.text(`SecuredPD · HQ Campus · generated ${new Date().toLocaleString('en-IN')} · Infinititech Partners`, 14, 20)
+  doc.setFontSize(8); doc.text(`SecuredPD · HQ Campus · generated ${localeString(new Date())} · Infinititech Partners`, 14, 20)
   const cols = rows.length ? Object.keys(rows[0]) : []
   autoTable(doc, { startY: 25, head: [cols], body: rows.slice(0, 500).map((r) => cols.map((c) => String(r[c] ?? ''))), styles: { fontSize: 7 }, headStyles: { fillColor: [234, 88, 12] } })
   doc.save(`${title.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}.pdf`)

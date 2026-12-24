@@ -1,4 +1,5 @@
 import { action } from '../data/action'
+import { regionInfo } from '../data/locale'
 import { db, getActor, getRequestContext, insert, nowIso, patch, recordAudit, uid, ValidationError, PermissionError, type AuditInput } from '../data/store'
 import type { Geo, LoginEvent, Workstation } from '../data/types'
 import { evaluateAccess } from './access'
@@ -80,7 +81,7 @@ export const offlineTaps = action('access.offlineTaps', function offlineTaps(acc
       if (!rule.allow) why = `the rules now refuse it (${rule.reason})`
     }
     if (why && e.allow) flagged.push({ name, personId: e.personId, why })
-    recordAudit({ action: e.allow ? 'ACCESS_GRANTED' : 'ACCESS_DENIED', entity: { type: 'access_point', id: ap.id, label: ap.name }, reason: `${name}: ${e.reason} · decided offline by the door controller at ${new Date(e.at).toLocaleString('en-IN')} (event ${e.eventId.slice(0, 8)})${why ? ` · FLAGGED: ${why}` : ''}`, result: e.allow ? 'success' : 'denied', subject: { id: e.personId, name }, occurredAt: e.at })
+    recordAudit({ action: e.allow ? 'ACCESS_GRANTED' : 'ACCESS_DENIED', entity: { type: 'access_point', id: ap.id, label: ap.name }, reason: `${name}: ${e.reason} · decided offline by the door controller at ${new Date(e.at).toLocaleString(regionInfo().locale, { timeZone: regionInfo().tz })} (event ${e.eventId.slice(0, 8)})${why ? ` · FLAGGED: ${why}` : ''}`, result: e.allow ? 'success' : 'denied', subject: { id: e.personId, name }, occurredAt: e.at })
     if (!e.allow || why) continue
     const p = db().presence.find((x) => x.personId === e.personId)
     if (p && p.at > e.at) continue

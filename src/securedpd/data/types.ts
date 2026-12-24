@@ -563,6 +563,8 @@ export interface EscalationPolicy {
 }
 
 export interface Settings {
+  /** Demo region: India (default) or United States: names, formats, plates, time zone. */
+  region?: 'IN' | 'US'
   institution: { name: string; shortName: string; timezone: string; address: string; logoText: string }
   facilities: { id: ID; name: string; city: string; buildings: { id: ID; name: string; floors: string[] }[] }[]
   thresholds: { faceMatch: number; liveness: number; quality: number; alpr: number; tailgatingWindowSec: number }

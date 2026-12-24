@@ -1,4 +1,5 @@
 import { action } from '../data/action'
+import { regionInfo } from '../data/locale'
 import { db, getActor, insert, notify, nowIso, patch, recordAudit, softDelete, uid, ValidationError, PermissionError, restoreRecord } from '../data/store'
 import type { Department, Device, Employee, EmployeeStatus, Role } from '../data/types'
 
@@ -23,7 +24,7 @@ export const createEmployee = action('people.createEmployee', function createEmp
   const e: Employee = {
     id: uid('emp'), createdAt: now, updatedAt: now, deletedAt: null, deletedBy: null, deleteReason: null,
     empId: v.empId.trim().toUpperCase(), name: v.name.trim(), email: v.email.trim().toLowerCase(), phone: v.phone.trim(), departmentId: v.departmentId, designation: v.designation.trim(), managerId: v.managerId || null,
-    role: v.role, status: 'active', biometricStatus: 'pending', faceRefs: 0, livenessScore: 0, joinedAt: v.joinedAt || now, site: 'HQ Campus, Kolkata', clearance: v.clearance, avatarHue: Math.floor(Math.random() * 360), consentAt: null,
+    role: v.role, status: 'active', biometricStatus: 'pending', faceRefs: 0, livenessScore: 0, joinedAt: v.joinedAt || now, site: `HQ Campus, ${regionInfo().campusCity}`, clearance: v.clearance, avatarHue: Math.floor(Math.random() * 360), consentAt: null,
   }
   return insert('employees', e, { type: 'employee', label: e.name })
 })

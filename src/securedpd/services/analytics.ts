@@ -1,4 +1,5 @@
 import type { AuditRecord, DBState, Severity } from '../data/types'
+import { regionTz, regionInfo } from '../data/locale'
 
 // Phase 7 (PLT-008): repeated violations and unusual patterns, computed from what SecuredPD already records
 // (incidents, the audit trail's access decisions, gate sessions). Pure functions over the state, so the
@@ -43,9 +44,9 @@ export function subjectOf(a: AuditRecord, d: DBState): { id: string; name: strin
 
 const timeOf = (a: AuditRecord) => a.occurredAt ?? a.at
 
-/** Minutes after midnight in India Standard Time. */
+/** Minutes after midnight at the campus (the region's time zone). */
 function istMinutes(iso: string) {
-  const p = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(new Date(iso))
+  const p = new Intl.DateTimeFormat('en-GB', { timeZone: regionTz(), hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(new Date(iso))
   return Number(p.find((x) => x.type === 'hour')!.value) % 24 * 60 + Number(p.find((x) => x.type === 'minute')!.value)
 }
 const hm = (s: string) => Number(s.slice(0, 2)) * 60 + Number(s.slice(3, 5))
@@ -135,7 +136,7 @@ export function detectPatterns(d: DBState, now = Date.now()): Finding[] {
     // Only flag recent first entries, and only when there is at least a week of history to compare with.
     if (timeOf(a) < since(7) || Date.parse(timeOf(a)) - Date.parse(oldest) < 7 * DAY) continue
     const zone = d.zones.find((z) => z.id === apZone.get(a.entity.id))
-    out.push({ id: `first_high_security:${k}`, kind: 'first_high_security', severity: 'low', title: `${who.name}: first entry to ${zone?.name ?? 'a high-security zone'}`, detail: `No earlier entry to this zone in the records held (since ${new Date(oldest).toLocaleDateString('en-IN')}).`, subject: { type: 'person', id: who.id, label: who.name, href: `/people/${who.id}` }, count: 1, firstAt: timeOf(a), lastAt: timeOf(a), evidence: [accEv(a)] })
+    out.push({ id: `first_high_security:${k}`, kind: 'first_high_security', severity: 'low', title: `${who.name}: first entry to ${zone?.name ?? 'a high-security zone'}`, detail: `No earlier entry to this zone in the records held (since ${new Date(oldest).toLocaleDateString(regionInfo().locale, { timeZone: regionInfo().tz })}).`, subject: { type: 'person', id: who.id, label: who.name, href: `/people/${who.id}` }, count: 1, firstAt: timeOf(a), lastAt: timeOf(a), evidence: [accEv(a)] })
   }
 
   return out.sort((a, b) => RANK[a.severity] - RANK[b.severity] || b.count - a.count || b.lastAt.localeCompare(a.lastAt))

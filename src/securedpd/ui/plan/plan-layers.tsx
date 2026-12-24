@@ -2,6 +2,7 @@
 
 // SVG layers of a floor plan. Units are plan metres; strokes do not scale with zoom.
 import * as React from 'react'
+import { distance } from '@/securedpd/lib/format'
 import type { AccessPoint, Camera, FloorPlan, PlanFeature, Presence, Pt, Zone } from '../../data/types'
 import { bbox, centroid, pointsAttr, randomInside } from '../../data/geometry'
 
@@ -194,7 +195,7 @@ export function PeopleDots({ dots, mpp, highlightId, showAccuracy, onClick, labe
         const tone = DOT_TONE(p)
         return (
           <g key={p.id} style={{ transform: `translate(${pt[0]}px, ${pt[1]}px)`, transition: 'transform 1.4s cubic-bezier(.3,.7,.2,1)' }} className={onClick && p.personId ? 'cursor-pointer' : undefined} onClick={onClick && p.personId ? (e) => { e.stopPropagation(); onClick(p) } : undefined}>
-            <title>{`${p.visitId ? 'Visitor' : 'Person'} · ${p.confidence} · ${p.source}${roomLevel ? ' · room only' : ` · ±${accuracy} m`}`}</title>
+            <title>{`${p.visitId ? 'Visitor' : 'Person'} · ${p.confidence} · ${p.source}${roomLevel ? ' · room only' : ` · ±${distance(accuracy)}`}`}</title>
             {showAccuracy && !roomLevel && <circle r={accuracy} style={{ fill: mix(tone, 8), stroke: mix(tone, 35) }} strokeWidth={0.8} strokeDasharray="2 2" vectorEffect="non-scaling-stroke" />}
             <circle r={r * 2.6} fill="transparent" />
             <circle r={r} style={{ fill: `var(${tone})` }} opacity={p.confidence === 'estimated' ? 0.5 : 0.95} stroke="var(--card-solid, var(--card))" strokeWidth={1} vectorEffect="non-scaling-stroke" />

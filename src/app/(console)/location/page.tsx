@@ -11,7 +11,7 @@ import { Switch } from '@/components/ui/switch'
 import { useDB } from '@/securedpd/data/store'
 import { Avatar, CardTitle, Glass, Kpi, PageHeader, Pill } from '@/securedpd/ui/kit'
 import { logSensitiveView } from '@/securedpd/services/audit-admin'
-import { ago } from '@/securedpd/lib/format'
+import { ago, distance } from '@/securedpd/lib/format'
 import { cn } from '@/lib/utils'
 import { floorLabel } from '@/securedpd/data/floorplans'
 import { dist } from '@/securedpd/data/geometry'
@@ -115,9 +115,9 @@ export default function LocationPage() {
                   <div className="flex items-center gap-1.5 text-sm"><MapPin className="size-4 text-warn" /><b>{selZ.classification === 'private' ? 'Private area (not shown by name)' : selZ.name}</b></div>
                   {selZ.classification !== 'private' && selPos && (
                     <div className="grid grid-cols-2 gap-2 text-xs">
-                      <div className="rounded-lg bg-muted/60 p-2"><div className="text-muted-foreground">Accuracy</div><b className="text-sm">{selPos.roomLevel ? 'Room only' : `± ${selPos.accuracy} m`}</b></div>
+                      <div className="rounded-lg bg-muted/60 p-2"><div className="text-muted-foreground">Accuracy</div><b className="text-sm">{selPos.roomLevel ? 'Room only' : `± ${distance(selPos.accuracy)}`}</b></div>
                       <div className="rounded-lg bg-muted/60 p-2"><div className="text-muted-foreground">Last seen</div><b className="text-sm">{ago(selP.at)}</b></div>
-                      {near?.door && <div className="col-span-2 rounded-lg bg-muted/60 p-2"><div className="text-muted-foreground">Nearest door</div><b>{near.door.a.name.split(' · ').pop()}</b> · {near.door.d.toFixed(1)} m away</div>}
+                      {near?.door && <div className="col-span-2 rounded-lg bg-muted/60 p-2"><div className="text-muted-foreground">Nearest door</div><b>{near.door.a.name.split(' · ').pop()}</b> · {distance(near.door.d, 1)} away</div>}
                     </div>
                   )}
                   <div className="text-xs text-muted-foreground">via {selP.source}</div>

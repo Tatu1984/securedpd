@@ -1,6 +1,7 @@
 'use client'
 
 import * as React from 'react'
+import { regionInfo } from '@/securedpd/data/locale'
 import { Minus, Plus, Maximize2 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useDB } from '../../data/store'
@@ -114,12 +115,15 @@ export const PlanCanvas = React.forwardRef<PlanCanvasHandle, {
 })
 
 function ScaleBar({ mpp }: { mpp: number }) {
-  const target = 60 * mpp
-  const nice = [1, 2, 5, 10, 20, 50, 100, 200].find((v) => v >= target * 0.6) ?? 200
+  // The bar is a round number of metres, or of feet in the US demo region.
+  const ft = regionInfo().feet
+  const unit = ft ? 0.3048 : 1
+  const target = (60 * mpp) / unit
+  const nice = (ft ? [5, 10, 20, 50, 100, 200, 500] : [1, 2, 5, 10, 20, 50, 100, 200]).find((v) => v >= target * 0.6) ?? (ft ? 500 : 200)
   return (
     <div className="pointer-events-none absolute bottom-2 left-2 rounded-md bg-popover/70 px-1.5 py-0.5 text-[10px] text-muted-foreground">
-      <div className="h-1.5 border-x border-b border-muted-foreground/70" style={{ width: nice / mpp }} />
-      <div className="mt-0.5">{nice} m</div>
+      <div className="h-1.5 border-x border-b border-muted-foreground/70" style={{ width: (nice * unit) / mpp }} />
+      <div className="mt-0.5">{nice} {ft ? 'ft' : 'm'}</div>
     </div>
   )
 }

@@ -1,6 +1,7 @@
 'use client'
 
 import { useRouter } from 'next/navigation'
+import { regionInfo, regionNow } from '@/securedpd/data/locale'
 import { Smartphone, Laptop, ShieldOff, ShieldCheck, LogOut, Eye, MapPin, SearchCheck, AlertOctagon, Ban, Tablet } from 'lucide-react'
 import type { Device, LoginEvent, Session } from '../data/types'
 import { DataTable } from './data-table'
@@ -75,7 +76,7 @@ export function SessionsTable({ rows, showOwner = true, exportName = 'sessions' 
       filters={[
         { key: 'state', label: 'States', options: [{ value: 'active', label: 'Active' }, { value: 'ended', label: 'Ended' }], predicate: (s, v) => (v === 'active' ? !s.endedAt : !!s.endedAt) },
         { key: 'channel', label: 'Channels', options: ['web', 'mobile', 'workstation'].map((v) => ({ value: v, label: v })), predicate: (s, v) => s.channel === v },
-        { key: 'geo', label: 'Location', options: [{ value: 'in', label: 'India' }, { value: 'abroad', label: 'Outside India' }], predicate: (s, v) => (v === 'in' ? s.geo.country === 'IN' : s.geo.country !== 'IN') },
+        { key: 'geo', label: 'Location', options: [{ value: 'in', label: regionInfo().label }, { value: 'abroad', label: `Outside ${regionNow() === 'US' ? 'the US' : regionInfo().label}` }], predicate: (s, v) => (v === 'in' ? s.geo.country === regionNow() : s.geo.country !== regionNow()) },
       ]}
       columns={[
         ...(showOwner ? [{ key: 'user', header: 'User', cell: (s: Session) => <PersonCell id={s.userId} />, sort: (s: Session) => owner(s.userId) }] : []),

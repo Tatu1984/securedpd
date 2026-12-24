@@ -2,6 +2,7 @@
 
 import * as React from 'react'
 import Link from 'next/link'
+import { tzLabel } from '@/securedpd/lib/format'
 import { useRouter } from 'next/navigation'
 import { Eye, Copy, User, Fingerprint, MonitorSmartphone, Globe2, ArrowRight } from 'lucide-react'
 import { toast } from 'sonner'
@@ -36,7 +37,7 @@ export function openAuditRecord(r: AuditRecord) {
     <DialogContent className="sm:max-w-[640px]">
       <DialogHeader>
         <DialogTitle className="flex items-center gap-2"><Pill tone={actionTone(r.action)}>{r.action.replace(/_/g, ' ')}</Pill><span className="truncate">{r.entity.label}</span></DialogTitle>
-        <DialogDescription>Audit record #{r.seq} · {dts(r.at)} IST</DialogDescription>
+        <DialogDescription>Audit record #{r.seq} · {dts(r.at)} {tzLabel()}</DialogDescription>
       </DialogHeader>
       <div className="space-y-4 text-sm">
         <KV items={[

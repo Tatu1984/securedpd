@@ -23,7 +23,12 @@ and the gate AI services (plate reader :8090, face service :8091, gate page :809
    Do it before the client joins, never during the demo; afterwards sign in again.
 3. Open http://localhost:3100 in a clean browser window, full screen. Keep a second window ready for the gate and
    door stations.
-4. Click through once (Command Centre, Gate cameras, Snapshots) so the first screens are warm.
+4. **Region**: for a US client, sign in as the CSO, click the flag button in the top bar → **United States** → confirm.
+   The demo is rebuilt in about a second: US names, phone numbers, Chicago campus and Central time, US plates
+   (California, Texas, New York, Illinois) on the gate demo cars, US formats and US English. Switch back the same
+   way. Each switch is also a clean reset, so do it before the client joins. In the US region the CSO persona is
+   **Michael Carter**.
+5. Click through once (Command Centre, Gate cameras, Snapshots) so the first screens are warm.
 
 Stop afterwards with `scripts/demo.sh stop`.
 

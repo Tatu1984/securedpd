@@ -1,6 +1,7 @@
 'use client'
 
 import type { useRouter } from 'next/navigation'
+import { regionInfo } from '@/securedpd/data/locale'
 import { Pencil, Ban, PauseCircle, PlayCircle, Trash2, Eye, Users } from 'lucide-react'
 import { db } from '../data/store'
 import type { MenuAction } from './kit'
@@ -18,7 +19,7 @@ export function vehicleFormDialog(initial: Partial<Vehicle> = {}, existing?: Veh
     description: existing ? 'Changes are recorded with before/after values.' : 'The vehicle can enter only when the plate, the driver and every occupant are verified.',
     wide: true,
     fields: [
-      { name: 'plate', label: 'Number plate', required: true, placeholder: 'WB 02 AB 1234', help: 'Indian format, including BH series (22 BH 1234 AA)' },
+      { name: 'plate', label: 'Number plate', required: true, placeholder: regionInfo().plateExample, help: regionInfo().plateHelp.replace(/^Enter a valid /, 'Format: ') },
       { name: 'kind', label: 'Type', type: 'select', required: true, options: [{ value: 'car', label: 'Car' }, { value: 'suv', label: 'SUV' }, { value: 'two_wheeler', label: 'Two-wheeler' }, { value: 'van', label: 'Van' }, { value: 'truck', label: 'Truck' }] },
       { name: 'make', label: 'Make', required: true },
       { name: 'model', label: 'Model', required: true },

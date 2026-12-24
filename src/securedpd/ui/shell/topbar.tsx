@@ -16,6 +16,8 @@ import { markNotificationRead } from '../../services/misc'
 import { ago } from '../../lib/format'
 import type { Notification } from '../../data/types'
 import { toast } from 'sonner'
+import { REGIONS, type Region } from '../../data/locale'
+import { confirmDialog } from '../dialogs'
 
 const KIND_ICON = { incident: Siren, security: ShieldAlert, visitor: IdCard, access: KeyRound, system: Cog, emergency: Flame }
 
@@ -81,6 +83,8 @@ export function Topbar({ onWalkthrough }: { onWalkthrough: () => void }) {
           <DropdownMenuItem className="gap-2.5 rounded-lg" onSelect={() => router.push('/settings/facilities')}><Plus className="size-4 opacity-70" />Manage facilities</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
+
+      {['cso', 'super_admin'].includes(persona.role) && <RegionSwitch />}
 
       <Tooltip>
         <TooltipTrigger asChild>
@@ -192,5 +196,48 @@ function CommandPalette({ open, setOpen, onWalkthrough }: { open: boolean; setOp
         </CommandGroup>
       </CommandList>
     </CommandDialog>
+  )
+}
+
+/** Demo region (India / United States): rebuilds the demo data in that region's names, formats, plates and time zone. */
+function RegionSwitch() {
+  const region = useStore((s) => (s.db?.settings?.region as Region | undefined) ?? s.region)
+  const switchRegion = useStore((s) => s.switchRegion)
+  const [busy, setBusy] = React.useState(false)
+  const go = async (to: Region) => {
+    if (to === region || busy) return
+    const r = await confirmDialog({
+      title: `Switch the demo to ${REGIONS[to].label}?`,
+      description: `The demo data is rebuilt for ${REGIONS[to].label}: names, phone numbers, addresses, plates, time zone and formats, plus the gate demo people, faces and vehicles. It takes about 30 seconds. Everything done in the current demo (reviews, incidents, edits) is cleared.`,
+      confirmText: `Switch to ${REGIONS[to].label}`,
+    })
+    if (!r.ok) return
+    setBusy(true)
+    const t = toast.loading(`Rebuilding the demo for ${REGIONS[to].label}…`)
+    try {
+      const out = await switchRegion(to)
+      toast.success(`${REGIONS[to].label} demo ready`, { id: t, description: `${out.facesEnrolled} gate-demo faces enrolled${out.problems.length ? ` · ${out.problems[0]}` : ''}`, duration: out.problems.length ? 15000 : 4000 })
+      setTimeout(() => location.reload(), out.problems.length ? 4000 : 800)
+    } catch (e) {
+      toast.error('Region not switched', { id: t, description: (e as Error).message })
+      setBusy(false)
+    }
+  }
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="outline" className="glass h-10 rounded-xl" disabled={busy} data-no-terms>
+          <span aria-hidden>{REGIONS[region].flag}</span><span className="hidden xl:inline">{region === 'US' ? 'United States' : 'India'}</span>
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-60 rounded-xl" data-no-terms>
+        <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Demo region</DropdownMenuLabel>
+        {(Object.keys(REGIONS) as Region[]).map((k) => (
+          <DropdownMenuItem key={k} className="gap-2.5 rounded-lg" onSelect={() => go(k)}>
+            <span aria-hidden>{REGIONS[k].flag}</span>{REGIONS[k].label}{k === region && <Check className="ml-auto size-4" />}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }

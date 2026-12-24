@@ -1,6 +1,7 @@
 'use client'
 
 import * as React from 'react'
+import { regionInfo, regionToday } from '@/securedpd/data/locale'
 import type { useRouter } from 'next/navigation'
 import QRCode from 'qrcode'
 import { Check, X, LogIn, LogOut, Send, QrCode, Clock, Pencil, Ban, XCircle, Eye, UserRound, ShieldAlert } from 'lucide-react'
@@ -55,8 +56,7 @@ export function sendPassDialog(v: Visit) {
 export function registerVisitDialog(router?: ReturnType<typeof useRouter>, preset: { hostId?: string; visitorId?: string } = {}) {
   const d = db()
   const me = getActor()
-  const today = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10)
-  const h = new Date(Date.now() + 5.5 * 3600_000).getUTCHours()
+  const { date: today, hour: h } = regionToday()
   const pad = (n: number) => String(Math.min(23, n)).padStart(2, '0')
   const meetZones = d.zones.filter((z) => !z.deletedAt && z.classification !== 'private' && z.classification !== 'high_security')
   return openForm({
@@ -65,15 +65,15 @@ export function registerVisitDialog(router?: ReturnType<typeof useRouter>, prese
     fields: [
       { name: 'visitorId', label: 'Returning visitor', type: 'select', colSpan: 2, help: 'Leave empty to register a new visitor', options: [{ value: '__new', label: '— New visitor —' }, ...d.visitors.filter((v) => !v.deletedAt).map((v) => ({ value: v.id, label: v.name, hint: `${v.company}${v.watchlist ? ' · WATCHLIST' : ''}` }))] },
       { name: 'name', label: 'Visitor name', placeholder: 'Required for new visitors' },
-      { name: 'phone', label: 'Mobile', type: 'tel', placeholder: '+91 98300 12345' },
+      { name: 'phone', label: 'Mobile', type: 'tel', placeholder: regionInfo().phoneExample },
       { name: 'email', label: 'Email', type: 'email' },
       { name: 'company', label: 'Company' },
-      { name: 'idType', label: 'ID document', type: 'select', options: ['Aadhaar', 'PAN', 'Passport', 'Driving Licence', 'Voter ID'].map((x) => ({ value: x, label: x })) },
+      { name: 'idType', label: 'ID document', type: 'select', options: regionInfo().idTypes.map((x) => ({ value: x, label: x })) },
       { name: 'idLast4', label: 'ID last 4 digits', pattern: /^\d{4}$/, patternMessage: '4 digits' },
       { name: 'hostId', label: 'Host', type: 'select', required: true, options: d.employees.filter((e) => !e.deletedAt && e.status === 'active').map((e) => ({ value: e.id, label: e.name, hint: e.designation })) },
       { name: 'purpose', label: 'Purpose', required: true, placeholder: 'e.g. Audit meeting' },
       { name: 'date', label: 'Date', type: 'date', required: true },
-      { name: 'vehiclePlate', label: 'Vehicle plate (optional)', placeholder: 'WB 06 K 4411' },
+      { name: 'vehiclePlate', label: 'Vehicle plate (optional)', placeholder: regionInfo().plateExample },
       { name: 'start', label: 'From', type: 'time', required: true },
       { name: 'end', label: 'Until', type: 'time', required: true },
       { name: 'zoneIds', label: 'Allowed zones', type: 'multiselect', required: true, colSpan: 2, options: meetZones.map((z) => ({ value: z.id, label: z.name, hint: z.code })) },

@@ -2,9 +2,15 @@ import { action } from '../data/action'
 import { db, getActor, insert, notify, nowIso, patch, recordAudit, restoreRecord, softDelete, uid, ValidationError } from '../data/store'
 import type { Occupant, ParkingArea, Vehicle, VehicleSession } from '../data/types'
 import { raiseIncident } from './incidents'
+import { regionNow, regionInfo, US_PLATE_RE, normUsPlate } from '../data/locale'
 
-export const PLATE_RE = /^([A-Z]{2}\s?\d{1,2}\s?[A-Z]{1,3}\s?\d{1,4}|\d{2}\s?BH\s?\d{4}\s?[A-Z]{1,2})$/i
+const IN_PLATE_RE = /^([A-Z]{2}\s?\d{1,2}\s?[A-Z]{1,3}\s?\d{1,4}|\d{2}\s?BH\s?\d{4}\s?[A-Z]{1,2})$/i
+/** Plate format of the active region (India: state code + RTO + series + number; US: 2–8 letters and digits). */
+export const PLATE_RE = { test: (p: string) => (regionNow() === 'US' ? US_PLATE_RE : IN_PLATE_RE).test(p) }
+/** Letters and digits only: how plates are compared (a read has no spaces or dashes). */
+export const plateKey = (p: string) => p.toUpperCase().replace(/[^A-Z0-9]/g, '')
 export function normPlate(p: string) {
+  if (regionNow() === 'US') return normUsPlate(p)
   const s = p.toUpperCase().replace(/[^A-Z0-9]/g, '')
   const bh = s.match(/^(\d{2})BH(\d{4})([A-Z]{1,2})$/)
   if (bh) return `${bh[1]} BH ${bh[2]} ${bh[3]}`
@@ -49,7 +55,7 @@ export function allocateBay(areaId: string, plate: string): string | null {
 export const recordGateRead = action('vehicles.recordGateRead', function recordGateRead(input: { plate: string; plateConfidence: number; gateId: string; occupants: Occupant[]; direction?: 'in' | 'out' }) {
   const d = db()
   const plate = normPlate(input.plate)
-  const v = d.vehicles.find((x) => !x.deletedAt && x.plate.replace(/\s/g, '') === plate.replace(/\s/g, ''))
+  const v = d.vehicles.find((x) => !x.deletedAt && plateKey(x.plate) === plateKey(plate))
   const { status, reasons } = decide(input.plateConfidence, v, input.occupants)
   const now = nowIso()
   const bay = status === 'allowed' && v ? allocateBay(v.parkingAreaId ?? 'pa-p1', plate) : null
@@ -84,7 +90,7 @@ export const markExit = action('vehicles.markExit', function markExit(id: string
 // ---------- register ----------
 export const createVehicle = action('vehicles.createVehicle', function createVehicle(v: { plate: string; make: string; model: string; color: string; kind: Vehicle['kind']; ownerIds: string[]; validTill: string; parkingAreaId: string; schedule: Vehicle['schedule'] }) {
   const plate = normPlate(v.plate)
-  if (!PLATE_RE.test(plate)) throw new ValidationError('Enter a valid Indian plate, e.g. WB 02 AB 1234 or 22 BH 1234 AA')
+  if (!PLATE_RE.test(plate)) throw new ValidationError(regionInfo().plateHelp)
   if (db().vehicles.some((x) => !x.deletedAt && x.plate === plate)) throw new ValidationError(`${plate} is already registered`)
   if (!v.ownerIds.length) throw new ValidationError('Map the vehicle to at least one person')
   const now = nowIso()
@@ -94,7 +100,7 @@ export const createVehicle = action('vehicles.createVehicle', function createVeh
 export const updateVehicle = action('vehicles.updateVehicle', function updateVehicle(id: string, v: Partial<Vehicle>) {
   if (v.plate) {
     v.plate = normPlate(v.plate)
-    if (!PLATE_RE.test(v.plate)) throw new ValidationError('Enter a valid Indian plate')
+    if (!PLATE_RE.test(v.plate)) throw new ValidationError(regionInfo().plateHelp)
   }
   return patch('vehicles', id, v, { type: 'vehicle' })
 })

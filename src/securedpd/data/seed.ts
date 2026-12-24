@@ -6,6 +6,7 @@ import type {
 } from './types'
 import { hashRecord, HASH_ALG } from './hash'
 import { installCampusPlans } from './floorplans'
+import { usLocalize, type Region } from './locale'
 
 export function mulberry32(seed: number) {
   let a = seed
@@ -85,7 +86,7 @@ export const PERSONA_DEFS: { key: string; role: Role; title: string; dept: strin
 const pad = (n: number, w = 2) => String(n).padStart(w, '0')
 const iso = (t: number) => new Date(t).toISOString()
 
-export function buildSeed(now = Date.now()): { db: DBState; personas: Persona[] } {
+export function buildSeed(now = Date.now(), region: Region = 'IN'): { db: DBState; personas: Persona[] } {
   const r = mulberry32(20261222)
   const pick = <T,>(a: T[]): T => a[Math.floor(r() * a.length)]
   const int = (a: number, b: number) => a + Math.floor(r() * (b - a + 1))
@@ -559,6 +560,12 @@ export function buildSeed(now = Date.now()): { db: DBState; personas: Persona[] 
   })
   restoreRequests.push({ ...base('rq-1', 20 * M), auditId: 'aud-del-3', entityType: 'vehicle', entityId: vehicles[143].id, entityLabel: vehicles[143].plate, collection: 'vehicles', requestedBy: { id: emp('p-admin').id, name: 'Ananya Rao' }, note: 'This plate is not a duplicate — owner still active', status: 'pending', decidedBy: null, decidedAt: null })
 
+  if (region === 'US') {
+    // Translate a copy: the seed shares objects (e.g. the city geo table) that must stay Indian for the next build.
+    const us = structuredClone({ db, personas })
+    usLocalize(us.db, us.personas)
+    return us
+  }
   return { db, personas }
 }
 

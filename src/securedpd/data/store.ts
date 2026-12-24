@@ -33,9 +33,13 @@ interface Store {
   simulation: boolean
   hydrated: boolean
   version: number
+  /** Demo region announced by the server (auth/config), used before the data arrives. */
+  region: 'IN' | 'US'
   bootstrap: () => Promise<void>
   refresh: () => Promise<void>
   resetDemo: () => Promise<void>
+  /** Rebuilds the demo data in another region (India / United States). */
+  switchRegion: (region: 'IN' | 'US') => Promise<{ region: string; facesEnrolled: number; problems: string[] }>
   signIn: (personaId: string) => Promise<void>
   signedInWithPhone: () => Promise<Persona>
   signOut: () => Promise<void>
@@ -56,8 +60,10 @@ export const useStore = create<Store>()((set, get) => ({
   simulation: isBrowser ? localStorage.getItem('securedpd-sim') !== 'off' : false,
   hydrated: false,
   version: 0,
+  region: 'IN',
   bootstrap: async () => {
-    const cfg: { demoLogin?: boolean } = await fetch('/api/v1/auth/config').then((r) => (r.ok ? r.json() : {})).catch(() => ({}))
+    const cfg: { demoLogin?: boolean; region?: 'IN' | 'US' } = await fetch('/api/v1/auth/config').then((r) => (r.ok ? r.json() : {})).catch(() => ({}))
+    if (cfg.region) set({ region: cfg.region })
     if (inDeviceMode()) {
       // The employee app: identity comes from the bound phone's key, not a console session.
       set({ demoLogin: !!cfg.demoLogin, signedIn: true })
@@ -96,6 +102,15 @@ export const useStore = create<Store>()((set, get) => ({
     if (!r.ok) throw new PermissionError((await r.json().catch(() => ({}))).error ?? 'Reset failed')
     set({ db: null, version: 0 })
     await get().refresh()
+  },
+  switchRegion: async (region) => {
+    const r = await fetch('/api/v1/admin/region', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ region }) })
+    const body = await r.json().catch(() => ({}))
+    if (!r.ok) throw new PermissionError(body.error ?? 'Switching region failed')
+    stopLive()
+    set({ db: null, version: 0, region })
+    await get().refresh()
+    return body
   },
   signIn: async (personaId) => {
     const r = await fetch('/api/v1/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ personaId }) })

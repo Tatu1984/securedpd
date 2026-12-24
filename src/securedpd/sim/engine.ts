@@ -2,6 +2,7 @@ import { db, insert, notify, nowIso, patch, uid, useStore } from '../data/store'
 import { action } from '../data/action'
 import type { LoginEvent, Occupant, RiskDetection } from '../data/types'
 import { GEO } from '../data/seed'
+import { locText, locGeo } from '../data/locale'
 import { drift, placeInZone } from '../data/floorplans'
 import { recordGateRead } from '../services/vehicles'
 import { raiseIncident, newClip } from '../services/incidents'
@@ -50,28 +51,28 @@ export const simulateLogin = action('sim.login', function simulateLogin(kind: 'n
   const e = pick(d.employees.filter((x) => x.status === 'active').slice(11))
   const now = nowIso()
   const dev = d.devices.find((x) => x.userId === e.id && x.kind === 'phone')
-  const base: LoginEvent = { id: uid('lg'), createdAt: now, updatedAt: now, userId: e.id, username: e.email, at: now, result: 'success', reason: null, method: 'mobile_approval', channel: 'mobile', ip: `10.20.${Math.floor(Math.random() * 9)}.${Math.floor(Math.random() * 240) + 10}`, geo: GEO['Kolkata-LAN'], userAgent: 'SecuredPD/2.4.1', deviceId: dev?.id ?? null, deviceLabel: dev ? `${dev.model} · ${dev.os}` : 'Unknown', risk: [] }
+  const base: LoginEvent = { id: uid('lg'), createdAt: now, updatedAt: now, userId: e.id, username: e.email, at: now, result: 'success', reason: null, method: 'mobile_approval', channel: 'mobile', ip: `10.20.${Math.floor(Math.random() * 9)}.${Math.floor(Math.random() * 240) + 10}`, geo: locGeo(GEO['Kolkata-LAN']), userAgent: 'SecuredPD/2.4.1', deviceId: dev?.id ?? null, deviceLabel: dev ? `${dev.model} · ${dev.os}` : 'Unknown', risk: [] }
   const addRisk = (r: Omit<RiskDetection, 'id' | 'createdAt' | 'updatedAt'>) => insert('risks', { ...r, id: uid('risk'), createdAt: now, updatedAt: now }, { type: 'risk_detection', label: r.detail, action: 'RISK_DETECTED' })
   if (kind === 'new_device') {
     const devId = uid('dev')
     insert('devices', { id: devId, createdAt: now, updatedAt: now, userId: e.id, kind: 'phone', model: 'Galaxy S23', os: 'Android 14', appVersion: '2.4.1', mdmSerial: null, imei: null, attestation: 'pending', rooted: false, mdmEnrolled: false, status: 'pending', firstSeen: now, lastSeen: now, lastIp: '106.51.77.140' }, { type: 'device', label: `Galaxy S23 (${e.name})`, action: 'DEVICE_SEEN' })
-    insert('logins', { ...base, ip: '106.51.77.140', geo: GEO.Bengaluru, deviceId: devId, deviceLabel: 'Galaxy S23 · Android 14', risk: ['new_device', 'new_ip_range'] }, { type: 'login', label: `${e.name} signed in from a new device`, action: 'LOGIN' })
-    addRisk({ userId: e.id, kind: 'new_device', at: now, detail: `${e.name}: first sign-in from Galaxy S23 in Bengaluru (106.51.77.140), not MDM-enrolled`, severity: 'medium', status: 'open', ip: '106.51.77.140' })
-    notify({ title: 'New device sign-in', body: `${e.name} · Galaxy S23 · Bengaluru`, kind: 'security', href: '/audit/risk', forRoles: ['cso', 'super_admin', 'institution_admin', 'auditor'] })
+    insert('logins', { ...base, ip: '106.51.77.140', geo: locGeo(GEO.Bengaluru), deviceId: devId, deviceLabel: 'Galaxy S23 · Android 14', risk: ['new_device', 'new_ip_range'] }, { type: 'login', label: `${e.name} signed in from a new device`, action: 'LOGIN' })
+    addRisk({ userId: e.id, kind: 'new_device', at: now, detail: locText(`${e.name}: first sign-in from Galaxy S23 in Bengaluru (106.51.77.140), not MDM-enrolled`), severity: 'medium', status: 'open', ip: '106.51.77.140' })
+    notify({ title: 'New device sign-in', body: locText(`${e.name} · Galaxy S23 · Bengaluru`), kind: 'security', href: '/audit/risk', forRoles: ['cso', 'super_admin', 'institution_admin', 'auditor'] })
     return e
   }
   if (kind === 'impossible_travel') {
     insert('logins', base, { type: 'login', label: `${e.name} signed in`, action: 'LOGIN' })
     const later = new Date(Date.now() + 1000).toISOString()
-    insert('logins', { ...base, id: uid('lg'), at: later, ip: '138.199.18.66', geo: GEO.Singapore, channel: 'web', method: 'password_otp', deviceId: null, deviceLabel: 'Chrome · Windows', risk: ['impossible_travel', 'new_country'] }, { type: 'login', label: `${e.name} signed in from Singapore`, action: 'LOGIN' })
-    insert('sessions', { id: uid('ses'), createdAt: later, updatedAt: later, userId: e.id, channel: 'web', deviceId: null, ip: '138.199.18.66', geo: GEO.Singapore, userAgent: 'Chrome · Windows', startedAt: later, lastActivity: later, endedAt: null, endReason: null, endedBy: null }, { type: 'session', label: `${e.name} · web · Singapore`, action: 'SESSION_START' })
-    addRisk({ userId: e.id, kind: 'impossible_travel', at: later, detail: `${e.name}: Kolkata → Singapore within 1 minute`, severity: 'critical', status: 'open', ip: '138.199.18.66' })
-    raiseIncident({ title: `Impossible travel · ${e.name}`, description: `Sign-ins from Kolkata (HQ LAN) and Singapore (138.199.18.66) within 1 minute. Singapore session still active.`, type: 'account_security', severity: 'critical', zoneId: null, cameraId: null, personIds: [e.id], source: 'Risk engine' })
+    insert('logins', { ...base, id: uid('lg'), at: later, ip: '138.199.18.66', geo: locGeo(GEO.Singapore), channel: 'web', method: 'password_otp', deviceId: null, deviceLabel: 'Chrome · Windows', risk: ['impossible_travel', 'new_country'] }, { type: 'login', label: `${e.name} signed in from Singapore`, action: 'LOGIN' })
+    insert('sessions', { id: uid('ses'), createdAt: later, updatedAt: later, userId: e.id, channel: 'web', deviceId: null, ip: '138.199.18.66', geo: locGeo(GEO.Singapore), userAgent: 'Chrome · Windows', startedAt: later, lastActivity: later, endedAt: null, endReason: null, endedBy: null }, { type: 'session', label: `${e.name} · web · Singapore`, action: 'SESSION_START' })
+    addRisk({ userId: e.id, kind: 'impossible_travel', at: later, detail: locText(`${e.name}: Kolkata → Singapore within 1 minute`), severity: 'critical', status: 'open', ip: '138.199.18.66' })
+    raiseIncident({ title: `Impossible travel · ${e.name}`, description: locText(`Sign-ins from Kolkata (HQ LAN) and Singapore (138.199.18.66) within 1 minute. Singapore session still active.`), type: 'account_security', severity: 'critical', zoneId: null, cameraId: null, personIds: [e.id], source: 'Risk engine' })
     return e
   }
   if (kind === 'failed_burst') {
-    for (let k = 0; k < 6; k++) insert('logins', { ...base, id: uid('lg'), userId: null, username: 'root@hqcampus.in', result: 'failed', reason: 'Unknown user', ip: '45.155.205.240', geo: GEO.Frankfurt, channel: 'web', method: 'password_otp', deviceId: null, deviceLabel: 'python-requests', risk: ['repeated_failures'] }, { type: 'login', label: 'Failed sign-in root@hqcampus.in', action: 'LOGIN_FAILED' })
-    addRisk({ userId: e.id, kind: 'repeated_failures', at: now, detail: '6 failed sign-ins for root@hqcampus.in from 45.155.205.240 (Frankfurt). Source IP blocked for 30 min.', severity: 'high', status: 'open', ip: '45.155.205.240' })
+    for (let k = 0; k < 6; k++) insert('logins', { ...base, id: uid('lg'), userId: null, username: locText('root@hqcampus.in'), result: 'failed', reason: 'Unknown user', ip: '45.155.205.240', geo: locGeo(GEO.Frankfurt), channel: 'web', method: 'password_otp', deviceId: null, deviceLabel: 'python-requests', risk: ['repeated_failures'] }, { type: 'login', label: 'Failed sign-in root@hqcampus.in', action: 'LOGIN_FAILED' })
+    addRisk({ userId: e.id, kind: 'repeated_failures', at: now, detail: locText('6 failed sign-ins for root@hqcampus.in from 45.155.205.240 (Frankfurt). Source IP blocked for 30 min.'), severity: 'high', status: 'open', ip: '45.155.205.240' })
     return e
   }
   insert('logins', base, { type: 'login', label: `${e.name} signed in`, action: 'LOGIN' })

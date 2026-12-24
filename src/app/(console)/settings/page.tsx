@@ -18,7 +18,7 @@ export default function InstitutionSettings() {
     { name: 'name', label: 'Institution name', required: true },
     { name: 'shortName', label: 'Short name', required: true },
     { name: 'logoText', label: 'Logo initials' },
-    { name: 'timezone', label: 'Time zone', type: 'select' as const, options: [{ value: 'Asia/Kolkata (IST, UTC+05:30)', label: 'Asia/Kolkata (IST, UTC+05:30)' }, { value: 'Asia/Dubai (GST, UTC+04:00)', label: 'Asia/Dubai (GST, UTC+04:00)' }, { value: 'Asia/Singapore (SGT, UTC+08:00)', label: 'Asia/Singapore (SGT, UTC+08:00)' }] },
+    { name: 'timezone', label: 'Time zone', type: 'select' as const, options: [{ value: 'Asia/Kolkata (IST, UTC+05:30)', label: 'Asia/Kolkata (IST, UTC+05:30)' }, { value: 'America/Chicago (CT, UTC−06:00)', label: 'America/Chicago (CT, UTC−06:00)' }, { value: 'America/New_York (ET, UTC−05:00)', label: 'America/New_York (ET, UTC−05:00)' }, { value: 'America/Los_Angeles (PT, UTC−08:00)', label: 'America/Los_Angeles (PT, UTC−08:00)' }, { value: 'Asia/Dubai (GST, UTC+04:00)', label: 'Asia/Dubai (GST, UTC+04:00)' }, { value: 'Asia/Singapore (SGT, UTC+08:00)', label: 'Asia/Singapore (SGT, UTC+08:00)' }] },
     { name: 'address', label: 'Address', type: 'textarea' as const },
   ]
   return (

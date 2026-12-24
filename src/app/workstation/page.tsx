@@ -1,6 +1,8 @@
 'use client'
 
 import * as React from 'react'
+import { localeString } from '@/securedpd/lib/format'
+import { regionInfo } from '@/securedpd/data/locale'
 import { useSearchParams } from 'next/navigation'
 import { Smartphone, KeyRound, Lock, Loader2, X, Monitor, ShieldCheck } from 'lucide-react'
 import { toast } from 'sonner'
@@ -68,8 +70,8 @@ function Sim() {
 
       <div className="grid min-h-screen lg:grid-cols-[1fr_380px]">
         <div className="flex flex-col items-center justify-center p-8">
-          <div className="text-7xl font-light tracking-tight" suppressHydrationWarning>{clock.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: false })}</div>
-          <div className="mt-1 text-white/70" suppressHydrationWarning>{clock.toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })}</div>
+          <div className="text-7xl font-light tracking-tight" suppressHydrationWarning>{localeString(clock, { hour: 'numeric', minute: '2-digit', hour12: regionInfo().hour12, year: undefined })}</div>
+          <div className="mt-1 text-white/70" suppressHydrationWarning>{clock.toLocaleDateString(regionInfo().locale, { weekday: 'long', day: 'numeric', month: 'long', timeZone: regionInfo().tz })}</div>
 
           {ws.status === 'in_use' && user ? (
             <div className="mt-12 flex flex-col items-center gap-3">

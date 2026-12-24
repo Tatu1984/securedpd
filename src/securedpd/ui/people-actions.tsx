@@ -1,6 +1,7 @@
 'use client'
 
 import type { useRouter } from 'next/navigation'
+import { localeString } from '@/securedpd/lib/format'
 import { Eye, Pencil, UserX, UserCheck, SmartphoneNfc, LogOut, ScanFace, ScrollText, Trash2, KeyRound, Building2, ShieldPlus, Plane } from 'lucide-react'
 import { db, ROLE_LABEL } from '../data/store'
 import type { Employee, Role } from '../data/types'
@@ -107,7 +108,7 @@ export async function showBindingCode(e: Employee) {
       </DialogHeader>
       <div className="rounded-2xl border bg-muted/50 p-5 text-center">
         <div className="mono text-4xl font-semibold tracking-[0.3em]">{code}</div>
-        <div className="mt-2 text-xs text-muted-foreground">Expires at {new Date(expiresAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })} · single use</div>
+        <div className="mt-2 text-xs text-muted-foreground">Expires at {localeString(new Date(expiresAt), { hour: 'numeric', minute: '2-digit' })} · single use</div>
       </div>
       <DialogFooter>
         <Button variant="outline" onClick={() => { navigator.clipboard?.writeText(code); toast.success('Code copied') }}>Copy code</Button>

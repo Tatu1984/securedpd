@@ -1,14 +1,16 @@
 import { action } from '../data/action'
 import { db, getActor, insert, notify, nowIso, patch, recordAudit, softDelete, uid, ValidationError, PermissionError } from '../data/store'
 import type { AccessPoint, AccessRequest, AccessRule, Employee, Holiday, Schedule, Zone } from '../data/types'
+import { zonedNow, regionToday, regionInfo } from '../data/locale'
 
 export type Decision = { allow: boolean; reason: string; code: string; rule?: AccessRule }
 
 function inSchedule(s: Schedule, at: Date) {
-  const ist = new Date(at.toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }))
+  // Schedules are wall-clock times at the campus (the region's time zone).
+  const ist = zonedNow(at)
   const day = ist.getDay()
   const hm = `${String(ist.getHours()).padStart(2, '0')}:${String(ist.getMinutes()).padStart(2, '0')}`
-  if (s.excludeHolidays && db().holidays.some((h) => !h.deletedAt && h.date === ist.toISOString().slice(0, 10))) return false
+  if (s.excludeHolidays && db().holidays.some((h) => !h.deletedAt && h.date === regionToday(at).date)) return false
   if (s.start <= s.end) return s.days.includes(day) && hm >= s.start && hm <= s.end
   // overnight window
   return (s.days.includes(day) && hm >= s.start) || (s.days.includes((day + 6) % 7) && hm <= s.end)
@@ -36,7 +38,7 @@ export function evaluateAccess(personId: string, zoneId: string, at = new Date()
   if (!phone) return { allow: false, code: 'NO_ACTIVE_DEVICE', reason: 'No active bound device (revoked or lost)' }
   const grants = d.accessRequests.filter((r) => r.personId === e.id && r.zoneId === zoneId && r.status === 'approved')
   for (const g of grants) {
-    if (new Date(g.from) <= at && at <= new Date(g.to)) return { allow: true, code: 'TEMPORARY_GRANT', reason: `Temporary access until ${new Date(g.to).toLocaleString('en-IN')}` }
+    if (new Date(g.from) <= at && at <= new Date(g.to)) return { allow: true, code: 'TEMPORARY_GRANT', reason: `Temporary access until ${new Date(g.to).toLocaleString(regionInfo().locale, { timeZone: regionInfo().tz })}` }
   }
   const rules = d.rules.filter((r) => !r.deletedAt && r.status === 'active' && r.zoneIds.includes(zoneId) && ruleMatches(r, e))
   if (!rules.length) {
