@@ -14,14 +14,21 @@ and the gate AI services (plate reader :8090, face service :8091, gate page :809
    ```
 
    If ports 3100/4100 are taken by dev servers (`pnpm dev`), stop those first, or demo on the dev servers.
-2. Open http://localhost:3100 in a clean browser window, full screen. Keep a second window ready for the gate and
+2. Optional clean slate (clears all earlier activity: reviews, incidents, test captures):
+
+   ```bash
+   scripts/demo.sh reset     # base demo data + the gate demo people, faces and vehicles again (about 30 s)
+   ```
+
+   Do it before the client joins, never during the demo; afterwards sign in again.
+3. Open http://localhost:3100 in a clean browser window, full screen. Keep a second window ready for the gate and
    door stations.
-3. Click through once (Command Centre, Gate cameras, Snapshots) so the first screens are warm.
+4. Click through once (Command Centre, Gate cameras, Snapshots) so the first screens are warm.
 
 Stop afterwards with `scripts/demo.sh stop`.
 
 ## 1. Sign in (1 min)
-`/login` → **Sudipto Mitra, Chief Security Officer**. The real sign-in is work email plus a number-match approval on
+`/login` → click **Sudipto Mitra, Chief Security Officer**, then **Sign in as Sudipto Mitra**. The real sign-in is work email plus a number-match approval on
 the bound phone; the one-click personas exist for demos.
 
 ## 2. Command Centre (2 min)
@@ -29,7 +36,9 @@ The live picture: incidents by severity, people on site, held vehicles, camera h
 opens its module; nothing needs a reload.
 
 ## 3. Gate with real AI (5 min)
-**Vehicles & Parking → Gate cameras**, demo scenarios:
+**Vehicles & Parking → Gate cameras**. Click a demo scenario (bottom of the page): it fills both camera views
+with the demo captures. Then press **Send to gate**; the decision card shows the plate read, the matched driver and
+the reasons, with "expected …" ticked. Run:
 - *Aarav Ghosh drives their own car*: plate read, face matched → **Allowed**, bay assigned.
 - *A stranger drives Tanvi Ghosh's car* → **Manual review** (driver unidentified).
 - *Blocked car* → **Denied**.
@@ -64,6 +73,16 @@ shows who is unaccounted for, alert delivery and door overrides. Mark people saf
 ## 8. Optional (2 min)
 - **Reports → Patterns**: repeat tailgating, refused taps, off-hours entries, vehicles held repeatedly.
 - Sign out, sign in as **Manish Paul, Security Officer**: the role sees only what an officer may.
+
+## Things to know while presenting
+- **How the gate "cameras" work in this POC**: there is no live video. Each scenario is a real photo of a car (the
+  plate) and a photo of the driver, kept in `securedpd-api/demo-data/`. The console sends both to the API, which runs
+  the real plate reader and the real face match and liveness check, then decides. Live cameras would send the same
+  two images.
+- **Demo faces** come from a public research dataset (LFW), shown under Indian demo names. Some are recognisable
+  public figures; if asked, say so plainly ("public research photos stand in for your staff").
+- **SMS and email are not configured** on this demo, so Alert delivery and Settings → Message outbox show them as
+  *not configured*; push (the phone app's inbox) is delivered.
 
 ## If something goes wrong
 - A screen looks stale: refresh it.

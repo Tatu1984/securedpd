@@ -86,7 +86,9 @@ export const hrmsUpsert = action('ingest.hrmsUpsert', function hrmsUpsert(rows: 
       const managerId = r.managerEmpId ? db().employees.find((e) => e.empId.toLowerCase() === r.managerEmpId!.toLowerCase())?.id ?? null : null
       if (!existing) {
         if (r.status === 'terminated') { out.unchanged++; continue }
-        createEmployee({ empId: r.empId, name: r.name, email: r.email, phone: r.phone ?? '', departmentId: dep.id, designation: r.designation, managerId, role: 'employee', clearance: 'general', joinedAt: '' })
+        const created = createEmployee({ empId: r.empId, name: r.name, email: r.email, phone: r.phone ?? '', departmentId: dep.id, designation: r.designation, managerId, role: 'employee', clearance: 'general', joinedAt: '' })
+        // A person who arrives already suspended (or on leave) in HR starts that way here too, not as active.
+        if (r.status && r.status !== created.status) setEmployeeStatus(created.id, r.status, `Marked ${r.status.replace('_', ' ')} in HRMS`)
         out.created++
         continue
       }
