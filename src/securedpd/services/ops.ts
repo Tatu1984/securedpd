@@ -354,3 +354,15 @@ export const createApiKey = action('ops.createApiKey', function createApiKey(nam
 export const revokeApiKey = action('ops.revokeApiKey', function revokeApiKey(id: string, reason: string) {
   return patch('apiKeys', id, { status: 'revoked' }, { type: 'api_key', action: 'API_KEY_REVOKED', reason })
 })
+
+// ---------- Datasent vault (server/datasent.ts) ----------
+/** Vault activity in the audit trail: encode, fingerprint checks, authorised restores. */
+export const vaultEvent = action('ops.vaultEvent', function vaultEvent(v: { action: 'VAULT_ENCODE' | 'VAULT_VERIFY' | 'VAULT_RESTORE'; id: string; label: string; reason: string; ok?: boolean }) {
+  recordAudit({ action: v.action, entity: { type: 'vault', id: v.id, label: v.label }, reason: v.reason, sensitive: v.action === 'VAULT_RESTORE', result: v.ok === false ? 'failed' : 'success' })
+  return true
+})
+/** Datasent's anomaly signal flagged the newest window of access activity. */
+export const vaultAnomaly = action('ops.vaultAnomaly', function vaultAnomaly(v: { z: number; vaultId: string; provider: string }) {
+  raiseIncident({ title: 'Unusual access activity in the last 5 minutes', description: `Datasent Polygen anomaly signal (sigma_r) is ${v.z}σ above the last 24 hours for doors, face checks, gate and sign-ins${v.provider === 'stand-in' ? ' (local stand-in: no Datasent license yet)' : ''}. Vault entry ${v.vaultId}.`, type: 'other', severity: v.z >= 5 ? 'high' : 'medium', zoneId: null, cameraId: null, personIds: [], source: 'Datasent anomaly' })
+  return true
+})

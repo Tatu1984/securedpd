@@ -79,6 +79,20 @@ shows who is unaccounted for, alert delivery and door overrides. Mark people saf
 - **Reports → Patterns**: repeat tailgating, refused taps, off-hours entries, vehicles held repeatedly.
 - Sign out, sign in as **Manish Paul, Security Officer**: the role sees only what an officer may.
 
+## 9. Your own face (enrol once, then gate, door and phone)
+1. **People** → open the CSO (Sudipto Mitra / Michael Carter) → **Re-capture faces** → use the webcam, at least 3
+   captures that pass quality and liveness → enrol. It survives region switches.
+2. **Gate**: Gate cameras (or the gate station) → pick a car scenario → driver camera **Use webcam** → Capture →
+   Send to gate. Your face is matched live.
+3. **Door**: open a door station → **Start face reader** → **Check face** → *Door unlocked* with your name. Hold up
+   a photo or another person: refused.
+4. **Phone**: `/app` → tap yourself in the list → **Tap phone** → Face ID checks you before the door opens; sign-in
+   approvals from the console ask for Face ID too.
+
+## 10. Datasent vault (Settings → Datasent vault)
+Encode now (24 h of access activity, 20×+ smaller, fingerprinted), Verify all, and Restore (reason required,
+audited; face data never shown). Until Datasent issues the evaluation license it runs on the labelled stand-in.
+
 ## Things to know while presenting
 - **How the gate "cameras" work in this POC**: there is no live video. Each scenario is a real photo of a car (the
   plate) and a photo of the driver, kept in `securedpd-api/demo-data/`. The console sends both to the API, which runs

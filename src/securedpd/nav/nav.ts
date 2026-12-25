@@ -57,7 +57,7 @@ export const NAV: NavItem[] = [
     href: '/settings', label: 'Settings', icon: Settings, roles: ['super_admin', 'institution_admin', 'cso', 'dpo'], group: 'Governance',
     children: [
       { href: '/settings', label: 'Institution' }, { href: '/settings/facilities', label: 'Facilities' }, { href: '/settings/floor-plans', label: 'Floor plans' }, { href: '/settings/roles', label: 'Roles & permissions' }, { href: '/settings/escalation', label: 'Escalation' },
-      { href: '/settings/thresholds', label: 'AI & security' }, { href: '/settings/notifications', label: 'Notifications' }, { href: '/settings/outbox', label: 'Message outbox' }, { href: '/settings/integrations', label: 'Integrations' }, { href: '/settings/retention', label: 'Retention' },
+      { href: '/settings/thresholds', label: 'AI & security' }, { href: '/settings/notifications', label: 'Notifications' }, { href: '/settings/outbox', label: 'Message outbox' }, { href: '/settings/integrations', label: 'Integrations' }, { href: '/settings/datasent', label: 'Datasent vault' }, { href: '/settings/retention', label: 'Retention' },
       { href: '/settings/api-keys', label: 'API keys' }, { href: '/settings/appearance', label: 'Appearance' },
     ],
   },
