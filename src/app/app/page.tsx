@@ -1,6 +1,8 @@
 'use client'
 
 import * as React from 'react'
+import { create } from 'zustand'
+import { Webcam } from '@/securedpd/ui/webcam'
 import { QrCode, ShieldCheck, Send, IdCard, Bell, UserRound, Fingerprint, Loader2, DoorOpen, Check, X, Smartphone, LogOut, AlertOctagon, ScanFace, Car, Siren, Lock, KeyRound, ChevronRight, Plus } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -9,7 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { InputOTP, InputOTPGroup, InputOTPSlot } from '@/components/ui/input-otp'
 import { useStore, useDB, nowIso, recordAudit, uid } from '@/securedpd/data/store'
 import { apiFetch, setDeviceAuth } from '@/securedpd/data/action'
-import { bindPhone, deviceToken, describeThisDevice, forgetDevice, getBinding, DeviceRevoked, type Binding } from '@/securedpd/data/device-key'
+import { bindPhone, demoBindPhone, deviceToken, describeThisDevice, forgetDevice, getBinding, DeviceRevoked, type Binding } from '@/securedpd/data/device-key'
 import { approveChallenge, denyChallenge } from '@/securedpd/services/ops'
 import { Splash } from '@/securedpd/ui/shell/console-shell'
 import { tapAccess, markNotificationRead } from '@/securedpd/services/misc'
@@ -23,6 +25,8 @@ import { manualDecision, seatLabel } from '@/securedpd/services/vehicles'
 import { raiseIncident } from '@/securedpd/services/incidents'
 import { ago, time } from '@/securedpd/lib/format'
 import { cn } from '@/lib/utils'
+import { PortalContainerContext } from '@/components/ui/portal-container'
+import { Toaster } from '@/components/ui/sonner'
 
 type Tab = 'pass' | 'zones' | 'requests' | 'visitors' | 'inbox' | 'me' | 'gate' | 'verify'
 
@@ -53,9 +57,8 @@ export default function EmployeeApp() {
   const isOfficer = me && ['security_officer', 'security_supervisor', 'cso'].includes(me.role)
 
   return (
-    <div className="min-h-screen bg-[radial-gradient(ellipse_at_top,#fff4ec,#f6f5f2)] py-0 sm:py-8">
-      <div className="relative mx-auto flex h-[100dvh] w-full max-w-[400px] flex-col overflow-hidden bg-background sm:h-[820px] sm:rounded-[44px] sm:border-[10px] sm:border-slate-900 sm:shadow-2xl">
-        <div className="flex items-center justify-between px-5 pt-3 pb-1 text-[11px] font-semibold"><span suppressHydrationWarning>{time(nowIso())}</span><span className="h-5 w-24 rounded-full bg-slate-900 max-sm:hidden" /><span>5G · 92%</span></div>
+    <PhoneFrame>
+        <div className="flex items-center justify-between px-7 pt-3.5 pb-1 text-[12px] font-semibold"><StatusClock /><span className="h-[26px] w-[110px] rounded-full bg-black max-sm:hidden" /><span className="flex items-center gap-1">5G <span className="inline-block h-2.5 w-5 rounded-[3px] border border-current p-[1px]"><span className="block h-full w-4/5 rounded-[1px] bg-current" /></span></span></div>
         {!binding || lostCredential || !me ? <BindScreen revoked={lostCredential} onBound={(b) => { setRevoked(null); setB(b) }} onReset={unbind} /> : (
           <>
             <div className="flex items-center gap-3 px-5 pt-2 pb-3">
@@ -80,10 +83,107 @@ export default function EmployeeApp() {
               })}
             </nav>
             <SignInRequests meId={me.id} deviceId={binding.deviceId} />
+            <FaceIdSheet />
           </>
         )}
+    </PhoneFrame>
+  )
+}
+
+/** The status bar clock: live, in the demo region's format. */
+function StatusClock() {
+  const region = useStore((st) => (st.db?.settings?.region as string | undefined) ?? st.region)
+  const [now, setNow] = React.useState(() => nowIso())
+  React.useEffect(() => { const t = setInterval(() => setNow(nowIso()), 15_000); return () => clearInterval(t) }, [])
+  return <span suppressHydrationWarning data-region={region}>{time(now).replace(/\s?[AP]M$/i, '')}</span>
+}
+
+/**
+ * The phone, kiosk style: a device drawn at its design size (420 × 880) and scaled to fit the window, with every
+ * dialog, menu and message rendered inside its screen. On a real phone the screen simply fills the window.
+ */
+function PhoneFrame({ children }: { children: React.ReactNode }) {
+  const [screen, setScreen] = React.useState<HTMLDivElement | null>(null)
+  const [fit, setFit] = React.useState<{ scale: number; framed: boolean }>({ scale: 1, framed: true })
+  React.useEffect(() => {
+    const measure = () => setFit({ framed: window.innerWidth >= 520, scale: Math.min(1, (window.innerHeight - 40) / 880, (window.innerWidth - 40) / 440) })
+    measure()
+    window.addEventListener('resize', measure)
+    return () => window.removeEventListener('resize', measure)
+  }, [])
+  const inner = (
+    <div ref={setScreen} className="relative flex h-full w-full flex-col overflow-hidden bg-background" style={{ transform: 'translateZ(0)', borderRadius: fit.framed ? 46 : 0 }}>
+      <PortalContainerContext.Provider value={screen}>
+        {children}
+        <DialogHost />
+        <Toaster position="top-center" closeButton toastOptions={{ classNames: { toast: '!rounded-2xl !border !shadow-xl' } }} />
+      </PortalContainerContext.Provider>
+    </div>
+  )
+  if (!fit.framed) return <div className="h-[100dvh] w-full">{inner}</div>
+  return (
+    <div className="grid h-[100dvh] w-full place-items-center overflow-hidden bg-[radial-gradient(ellipse_at_top,#fff4ec,#efece7_55%,#e4e0d9)]">
+      <div className="relative shrink-0" style={{ width: 420, height: 880, zoom: fit.scale }}>
+        {/* side buttons */}
+        <span className="absolute top-[150px] -left-[3px] h-8 w-[4px] rounded-l bg-slate-700" />
+        <span className="absolute top-[205px] -left-[3px] h-14 w-[4px] rounded-l bg-slate-700" />
+        <span className="absolute top-[275px] -left-[3px] h-14 w-[4px] rounded-l bg-slate-700" />
+        <span className="absolute top-[230px] -right-[3px] h-20 w-[4px] rounded-r bg-slate-700" />
+        <div className="absolute inset-0 rounded-[58px] bg-gradient-to-b from-slate-800 to-slate-950 p-[12px] shadow-[0_40px_80px_-20px_rgba(0,0,0,0.45),inset_0_0_0_2px_rgba(255,255,255,0.08)]">
+          {inner}
+        </div>
       </div>
-      <DialogHost />
+    </div>
+  )
+}
+
+// ---------- Face ID: the phone checks its owner's face before a door tap or a sign-in approval ----------
+const useFaceId = create<{ purpose: string | null; resolve: ((ok: boolean) => void) | null }>(() => ({ purpose: null, resolve: null }))
+/** Whether this phone's owner has real face templates on the server (asked once per app start). */
+let faceIdAvailable: Promise<boolean> | null = null
+function hasFaceId() {
+  faceIdAvailable ??= apiFetch('/api/v1/biometrics/self-status').then((r) => (r.ok ? r.json() : { faceId: false })).then((b) => !!b.faceId).catch(() => false)
+  return faceIdAvailable
+}
+/** Resolves true when the phone's owner was verified by face (or has no face enrolled: the phone key alone). */
+async function requireFace(purpose: string): Promise<boolean> {
+  if (!(await hasFaceId())) { toast.info('Face ID not set up', { description: 'Approved with this phone’s key only. Enrol your face to add the face check.' }); return Promise.resolve(true) }
+  return new Promise((resolve) => useFaceId.setState({ purpose, resolve }))
+}
+function FaceIdSheet() {
+  const { purpose, resolve } = useFaceId()
+  const [state, setState] = React.useState<'look' | 'checking' | 'ok' | 'fail'>('look')
+  const [msg, setMsg] = React.useState('')
+  const [attempt, setAttempt] = React.useState(0)
+  if (!purpose || !resolve) return null
+  const done = (ok: boolean) => { useFaceId.setState({ purpose: null, resolve: null }); setState('look'); setMsg(''); resolve(ok) }
+  const check = async (image: string) => {
+    setState('checking')
+    try {
+      const r = await apiFetch('/api/v1/biometrics/verify-self', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ image, purpose }) })
+      const b = await r.json()
+      if (!r.ok) throw new Error(b.error ?? 'Face check failed')
+      if (b.verified) { setState('ok'); setMsg(`Match ${Math.round(b.confidence * 100)}% · live`); setTimeout(() => done(true), 700) }
+      else { setState('fail'); setMsg(b.reason) }
+    } catch (e) { setState('fail'); setMsg((e as Error).message) }
+  }
+  return (
+    <div className="absolute inset-0 z-30 flex items-end bg-black/50 backdrop-blur-[2px]">
+      <div className="w-full rounded-t-3xl bg-background p-5 pb-8 shadow-2xl">
+        <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-muted" />
+        <div className="flex items-center gap-2 text-sm font-semibold"><ScanFace className="size-5 text-primary" />Face ID</div>
+        <p className="mt-0.5 text-xs text-muted-foreground">{purpose}</p>
+        {state === 'look' && <Webcam key={attempt} round autoMs={1600} className="mt-3 aspect-[3/4] w-full rounded-2xl" onCapture={(u) => check(u)} />}
+        {state !== 'look' && (
+          <div className={cn('mt-3 grid aspect-[3/4] w-full place-items-center rounded-2xl', state === 'ok' ? 'bg-ok-bg text-ok' : state === 'fail' ? 'bg-danger-bg text-danger' : 'bg-muted text-muted-foreground')}>
+            <div className="text-center">{state === 'checking' ? <Loader2 className="mx-auto size-10 animate-spin" /> : state === 'ok' ? <Check className="mx-auto size-12" /> : <X className="mx-auto size-12" />}<div className="mt-2 text-sm font-semibold">{state === 'checking' ? 'Checking your face…' : state === 'ok' ? 'Verified' : 'Not verified'}</div><div className="mt-1 px-6 text-xs">{msg}</div></div>
+          </div>
+        )}
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          <Button variant="outline" onClick={() => done(false)}>Cancel</Button>
+          <Button disabled={state === 'checking' || state === 'ok'} onClick={() => { setState('look'); setAttempt((a) => a + 1) }}>Try again</Button>
+        </div>
+      </div>
     </div>
   )
 }
@@ -109,6 +209,7 @@ function SignInRequests({ meId, deviceId }: { meId: string; deviceId: string }) 
     return () => { stop = true; clearInterval(t) }
   }, [])
   const answer = async (id: string, approve: boolean, number: number | null) => {
+    if (approve && !(await requireFace('Approve the sign-in'))) return
     setBusy(true)
     try {
       const r = await apiFetch(`/api/v1/device/requests/${id}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ approve, number }) })
@@ -144,7 +245,7 @@ function SignInRequests({ meId, deviceId }: { meId: string; deviceId: string }) 
             <p className="mt-1 text-sm text-muted-foreground">Someone typed your username at this computer.</p>
             <div className="mt-4 grid grid-cols-2 gap-2">
               <Button variant="outline" disabled={busy} className="text-danger" onClick={() => { setBusy(true); run(() => denyChallenge(ch.id), { success: 'Sign-in denied' }).finally(() => setBusy(false)) }}><X className="size-4" />Deny</Button>
-              <Button disabled={busy} onClick={() => { setBusy(true); run(() => approveChallenge(ch.id, meId), { success: 'Workstation unlocked', description: `Approved with this phone (${deviceId})` }).finally(() => setBusy(false)) }}><Fingerprint className="size-4" />Approve</Button>
+              <Button disabled={busy} onClick={async () => { if (!(await requireFace('Unlock the workstation'))) return; setBusy(true); run(() => approveChallenge(ch.id, meId), { success: 'Workstation unlocked', description: `Approved with this phone (${deviceId})` }).finally(() => setBusy(false)) }}><Fingerprint className="size-4" />Approve</Button>
             </div>
           </>
         )}
@@ -158,6 +259,22 @@ function BindScreen({ onBound, onReset, revoked }: { onBound: (b: Binding) => vo
   const [code, setCode] = React.useState('')
   const [stage, setStage] = React.useState<'idle' | 'attest' | 'done'>('idle')
   const [error, setError] = React.useState<string | null>(null)
+  const [people, setPeople] = React.useState<{ empId: string; name: string; designation: string; faceEnrolled: boolean; avatarHue: number }[] | null>(null)
+  const [withCode, setWithCode] = React.useState(false)
+  React.useEffect(() => { fetch('/api/v1/device/demo-people').then((r) => (r.ok ? r.json() : [])).then(setPeople).catch(() => setPeople([])) }, [])
+  const openAs = async (empId: string) => {
+    setStage('attest'); setError(null)
+    try {
+      const d = describeThisDevice()
+      const b = await demoBindPhone(empId, d.model, d.os)
+      setDeviceAuth(deviceToken)
+      setStage('done')
+      setTimeout(() => onBound(b), 400)
+    } catch (e) {
+      setStage('idle')
+      setError((e as Error).message)
+    }
+  }
   const bind = async () => {
     setStage('attest'); setError(null)
     try {
@@ -178,7 +295,22 @@ function BindScreen({ onBound, onReset, revoked }: { onBound: (b: Binding) => vo
       <h1 className="mt-4 text-center text-xl font-semibold">Set up SecuredPD</h1>
       <p className="mt-1 text-center text-sm text-muted-foreground">This phone becomes your security credential for the console, gates, doors and computers.</p>
       {revoked && <div className="mt-3 rounded-xl bg-danger-bg p-3 text-center text-sm text-danger">{revoked}. Bind it again with a new code.<button className="mt-1 block w-full text-xs underline" onClick={onReset}>Clear this phone</button></div>}
-      {stage === 'idle' ? (
+      {stage === 'idle' && !withCode && people && people.length > 0 ? (
+        <div className="mt-5 flex min-h-0 flex-1 flex-col">
+          <div className="text-sm font-medium">Demo: open the app as</div>
+          <div className="mt-2 min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-1 scrollbar-thin">
+            {people.map((p) => (
+              <button key={p.empId} onClick={() => openAs(p.empId)} className="flex w-full items-center gap-3 rounded-2xl border bg-card px-3 py-2.5 text-left hover:border-primary/60 hover:bg-primary/5">
+                <Avatar name={p.name} hue={p.avatarHue} size={34} />
+                <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{p.name}</span><span className="block truncate text-[11px] text-muted-foreground">{p.designation} · {p.empId}</span></span>
+                {p.faceEnrolled && <ScanFace className="size-4 text-ok" aria-label="Face enrolled" />}
+              </button>
+            ))}
+          </div>
+          {error && <div className="mt-2 rounded-xl bg-danger-bg p-3 text-sm text-danger">{error}</div>}
+          <button className="mt-3 text-center text-xs text-muted-foreground underline" onClick={() => setWithCode(true)}>Set up with a binding code instead</button>
+        </div>
+      ) : stage === 'idle' ? (
         <form className="mt-6 space-y-4" onSubmit={(e) => { e.preventDefault(); if (code.length === 6 && email.trim()) bind() }}>
           <div className="space-y-1.5"><label htmlFor="bind-email" className="text-sm font-medium">Work email</label><Input id="bind-email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@hqcampus.in" /></div>
           <div className="space-y-1.5"><label className="text-sm font-medium">One-time binding code</label><InputOTP maxLength={6} value={code} onChange={setCode}><InputOTPGroup className="w-full justify-between">{Array.from({ length: 6 }, (_, i) => <InputOTPSlot key={i} index={i} className="size-11 rounded-lg border text-lg" />)}</InputOTPGroup></InputOTP><p className="text-xs text-muted-foreground">An administrator issues it from your profile (People → you → Devices). It works once, for 15 minutes.</p></div>
@@ -204,6 +336,8 @@ function PassTab({ meId }: { meId: string }) {
   const [result, setResult] = React.useState<{ allow: boolean; reason: string; zone: string } | null>(null)
   React.useEffect(() => { const t = setInterval(() => setLeft((l) => { if (l <= 1) { setToken(uid('tok')); return 30 } return l - 1 }), 1000); return () => clearInterval(t) }, [])
   const tap = async () => {
+    const name = aps.find((a) => a.id === door)?.name ?? 'the door'
+    if (!(await requireFace(`Open ${name}`))) return
     try { setResult(await tapAccess(meId, door)) } catch (e) { toast.error('Tap failed', { description: (e as Error).message }) }
   }
   return (

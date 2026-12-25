@@ -1,9 +1,10 @@
 'use client'
 
 import * as React from 'react'
+import { Webcam } from '@/securedpd/ui/webcam'
 import { dts } from '@/securedpd/lib/format'
 import Link from 'next/link'
-import { Camera, CarFront, ImagePlus, Images, Loader2, ScanFace, Send, X, ExternalLink, PlayCircle, MonitorSmartphone } from 'lucide-react'
+import { Camera, CarFront, ImagePlus, Images, Loader2, ScanFace, Send, X, ExternalLink, PlayCircle, MonitorSmartphone, Video } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -120,7 +121,7 @@ export default function GateCamerasPage() {
       <div className="grid gap-4 lg:grid-cols-2">
         <CameraView title="Gate camera · number plate" icon={CarFront} slot={plate} onClear={() => { setPlate(null); setResult(null) }} onFile={(f) => load('plate', f, f.name)} onDemo={samples?.cars.length ? () => setPicker('plate') : undefined}
           boxes={result?.plates.filter((p) => p.box).map((p) => ({ x: p.box!.x1, y: p.box!.y1, w: p.box!.x2 - p.box!.x1, h: p.box!.y2 - p.box!.y1, label: `${p.text} · ${Math.round(p.confidence * 100)}%` })) ?? []} />
-        <CameraView title="Driver camera · face" icon={ScanFace} slot={driver} optional onClear={() => { setDriver(null); setResult(null) }} onFile={(f) => load('driver', f, f.name)} onDemo={samples?.drivers.length ? () => setPicker('driver') : undefined}
+        <CameraView title="Driver camera · face" icon={ScanFace} slot={driver} optional webcam onClear={() => { setDriver(null); setResult(null) }} onFile={(f) => load('driver', f, f.name)} onDemo={samples?.drivers.length ? () => setPicker('driver') : undefined}
           boxes={result?.face ? [{ ...result.face.box, label: `Quality ${Math.round(result.face.quality * 100)}% · liveness ${Math.round(result.face.liveness * 100)}%` }] : []} />
       </div>
 
@@ -171,14 +172,17 @@ export default function GateCamerasPage() {
   )
 }
 
-function CameraView({ title, icon: Icon, slot, optional, onFile, onDemo, onClear, boxes }: {
+function CameraView({ title, icon: Icon, slot, optional, onFile, onDemo, onClear, boxes, webcam }: {
   title: string; icon: typeof Camera; slot: Slot; optional?: boolean; onFile: (f: File) => void; onDemo?: () => void; onClear: () => void
+  /** Offer this computer's webcam as the live camera (the driver camera). */
+  webcam?: boolean
   boxes: { x: number; y: number; w: number; h: number; label: string }[]
 }) {
   const input = React.useRef<HTMLInputElement>(null)
   const img = React.useRef<HTMLImageElement>(null)
   const [dims, setDims] = React.useState<{ w: number; h: number } | null>(null)
   const [drag, setDrag] = React.useState(false)
+  const [cam, setCam] = React.useState(false)
   return (
     <div className="overflow-hidden rounded-2xl border bg-card">
       <div className="flex items-center justify-between border-b px-4 py-2.5">
@@ -191,7 +195,9 @@ function CameraView({ title, icon: Icon, slot, optional, onFile, onDemo, onClear
         onDragLeave={() => setDrag(false)}
         onDrop={(e) => { e.preventDefault(); setDrag(false); const f = e.dataTransfer.files?.[0]; if (f) onFile(f) }}
       >
-        {slot ? (
+        {cam ? (
+          <Webcam className="absolute inset-0" captureLabel="Capture driver" onClose={() => setCam(false)} onCapture={(_u, blob) => { setCam(false); onFile(new File([blob], 'Webcam capture.jpg', { type: 'image/jpeg' })) }} />
+        ) : slot ? (
           <>
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img ref={img} src={slot.url} alt={title} className="h-full w-full object-contain" onLoad={(e) => setDims({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })} />
@@ -206,6 +212,7 @@ function CameraView({ title, icon: Icon, slot, optional, onFile, onDemo, onClear
               <div className="mt-2 text-sm">No capture yet</div>
               <div className="mt-3 flex flex-wrap justify-center gap-2">
                 <Button size="sm" onClick={() => input.current?.click()}><ImagePlus className="size-4" />Upload captured image</Button>
+                {webcam && <Button size="sm" variant="outline" className="border-white/30 bg-white/10 text-white hover:bg-white/20 hover:text-white" onClick={() => setCam(true)}><Video className="size-4" />Use webcam</Button>}
                 {onDemo && <Button size="sm" variant="outline" className="border-white/30 bg-white/10 text-white hover:bg-white/20 hover:text-white" onClick={onDemo}><Images className="size-4" />Use a demo capture</Button>}
               </div>
               <div className="mt-2 text-[11px] text-slate-400">or drop an image here</div>

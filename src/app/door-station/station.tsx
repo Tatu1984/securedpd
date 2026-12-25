@@ -1,7 +1,9 @@
 'use client'
 
 import * as React from 'react'
-import { DoorClosed, DoorOpen, Wifi, WifiOff, ShieldCheck, ShieldAlert, Nfc, Search, Camera, ImagePlus, Loader2, Users } from 'lucide-react'
+import { timeS } from '@/securedpd/lib/format'
+import { Webcam } from '@/securedpd/ui/webcam'
+import { DoorClosed, DoorOpen, Wifi, WifiOff, ShieldCheck, ShieldAlert, Nfc, Search, Camera, ImagePlus, Loader2, Users, ScanFace } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
 // The door station: a door controller and its reader (POC). Online, SecuredPD decides each tap. Offline, the
@@ -161,6 +163,14 @@ function Station({ pairing, onUnpair }: { pairing: Pairing; onUnpair: () => void
     setOpenUntil(out.allow ? Date.now() + 5000 : 0) // a refusal relocks at once
   }
 
+  // The face reader: a live face instead of a tap; SecuredPD matches it and makes the same decision.
+  const faceResult = (out: { allow: boolean; reason: string; name: string | null }) => {
+    const full: Ev = { eventId: crypto.randomUUID(), personId: '', name: out.name ?? 'Unknown face', at: new Date().toISOString(), allow: out.allow, reason: `Face · ${out.reason}`, mode: 'online', synced: true }
+    setLog((l) => [full, ...l].slice(0, 30))
+    setLast({ allow: out.allow, reason: `Face · ${out.reason}`, name: out.name ?? 'Unknown face', mode: 'online' })
+    setOpenUntil(out.allow ? Date.now() + 5000 : 0)
+  }
+
   const isOpen = clock < openUntil || cache?.mode === 'unlocked'
   const locked = cache?.mode === 'locked' || cache?.zoneLockedDown
   return (
@@ -172,7 +182,7 @@ function Station({ pairing, onUnpair }: { pairing: Pairing; onUnpair: () => void
         <div className="ml-auto flex items-center gap-3 text-sm">
           <span className={cn('flex items-center gap-1.5', online ? 'text-emerald-400' : 'text-amber-400')}>{online ? <Wifi className="size-4" /> : <WifiOff className="size-4" />}{online ? 'Online' : simOffline ? 'Offline (simulated network loss)' : reachable === null ? 'Connecting…' : 'Offline'}</span>
           <button onClick={() => setSimOffline((v) => !v)} className={cn('rounded-lg border px-3 py-1.5 text-xs font-medium', simOffline ? 'border-emerald-400/40 text-emerald-300 hover:bg-emerald-400/10' : 'border-amber-400/40 text-amber-300 hover:bg-amber-400/10')}>{simOffline ? 'Restore network' : 'Simulate network loss'}</button>
-          <span className="font-mono text-lg tabular-nums">{new Date(clock).toLocaleTimeString('en-GB')}</span>
+          <span className="font-mono text-lg tabular-nums">{timeS(new Date(clock).toISOString())}</span>
           <button onClick={() => { if (confirm('Unpair this door station?')) onUnpair() }} className="text-xs text-slate-500 hover:text-slate-300">Unpair</button>
         </div>
       </header>
@@ -196,6 +206,7 @@ function Station({ pairing, onUnpair }: { pairing: Pairing; onUnpair: () => void
               </div>
             )}
           </div>
+          <FaceReader auth={auth} doorId={pairing.doorId} online={online} onResult={faceResult} />
           <DoorCamera auth={auth} cameraId={cache?.cameraId ?? null} online={online} />
         </section>
 
@@ -208,7 +219,7 @@ function Station({ pairing, onUnpair }: { pairing: Pairing; onUnpair: () => void
                 <div className="flex justify-between"><span className="text-slate-400">Version</span><span className="font-mono">{cache.version}</span></div>
                 <div className="flex justify-between"><span className="text-slate-400">People</span><span>{cache.entries.filter((e) => e.allow).length} allowed of {cache.entries.length}</span></div>
                 <div className="flex justify-between"><span className="text-slate-400">Door mode</span><span>{cache.zoneLockedDown ? 'zone locked down' : cache.mode}</span></div>
-                <div className="flex justify-between"><span className="text-slate-400">Valid until</span><span>{new Date(cache.validUntil).toLocaleTimeString('en-GB')}</span></div>
+                <div className="flex justify-between"><span className="text-slate-400">Valid until</span><span>{timeS(new Date(cache.validUntil).toISOString())}</span></div>
               </div>
             ) : <div className="text-slate-400">No cache yet.</div>}
           </div>
@@ -220,7 +231,7 @@ function Station({ pairing, onUnpair }: { pairing: Pairing; onUnpair: () => void
               {log.map((e) => (
                 <div key={e.eventId} className="flex items-center gap-2 text-xs">
                   <span className={cn('size-2 shrink-0 rounded-full', e.allow ? 'bg-emerald-400' : 'bg-rose-400')} />
-                  <span className="w-16 shrink-0 font-mono text-slate-400">{new Date(e.at).toLocaleTimeString('en-GB')}</span>
+                  <span className="w-16 shrink-0 font-mono text-slate-400">{timeS(new Date(e.at).toISOString())}</span>
                   <span className="min-w-0 flex-1 truncate">{e.name}</span>
                   <span className={cn('shrink-0', e.mode === 'online' ? 'text-slate-500' : e.synced ? 'text-emerald-400' : 'text-amber-300')}>{e.mode === 'online' ? 'online' : e.synced ? 'synced' : 'queued'}</span>
                 </div>
@@ -301,3 +312,29 @@ function DoorCamera({ auth, cameraId, online }: { auth: Record<string, string>; 
   )
 }
 
+
+function FaceReader({ auth, doorId, online, onResult }: { auth: Record<string, string>; doorId: string; online: boolean; onResult: (r: { allow: boolean; reason: string; name: string | null }) => void }) {
+  const [on, setOn] = React.useState(false)
+  const [busy, setBusy] = React.useState(false)
+  const check = async (image: string) => {
+    setBusy(true)
+    try {
+      const r = await fetch('/api/v1/door-station/face', { method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify({ accessPointId: doorId, image }) })
+      const b = await r.json()
+      if (!r.ok) throw new Error(b.error ?? 'The face reader could not check')
+      onResult({ allow: !!b.allow, reason: b.allow ? `${b.reason} (match ${Math.round((b.confidence ?? 0) * 100)}%)` : b.reason, name: b.name ?? null })
+    } catch (e) {
+      onResult({ allow: false, reason: (e as Error).message, name: null })
+    } finally { setBusy(false) }
+  }
+  return (
+    <section className="rounded-3xl border border-white/10 bg-white/[0.03] p-4">
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-2 text-xs tracking-wider text-slate-400 uppercase"><ScanFace className="size-4" />Face reader</div>
+        {!on && <button disabled={!online} onClick={() => setOn(true)} className="rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-medium hover:bg-violet-500 disabled:opacity-40">{online ? 'Start face reader' : 'Needs the network'}</button>}
+      </div>
+      {on && <Webcam className="mt-3 aspect-video rounded-2xl" captureLabel="Check face" busy={busy} onClose={() => setOn(false)} onCapture={(u) => check(u)} />}
+      {!on && <p className="mt-2 text-xs text-slate-500">Look at the camera instead of tapping: a live face (not a photo or a screen) of someone allowed at this door opens it.</p>}
+    </section>
+  )
+}

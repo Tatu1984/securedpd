@@ -97,6 +97,17 @@ export async function bindPhone(email: string, code: string, model: string, os: 
   return b
 }
 
+/** Demo: binds this browser as the chosen employee's phone without a code (demo servers only). */
+export async function demoBindPhone(empId: string, model: string, os: string): Promise<Binding> {
+  const publicKey = await newDeviceKey()
+  const r = await fetch('/api/v1/device/demo-bind', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ empId, model, os, publicKey }) })
+  const body = await r.json().catch(() => ({}))
+  if (!r.ok) throw new Error(body.error ?? 'Could not open the app')
+  const b: Binding = { deviceId: body.deviceId, userId: body.userId, name: body.name, email: body.email }
+  setBinding(b)
+  return b
+}
+
 /** A best guess at the phone's model and OS from the browser (the native app reads them from the system). */
 export function describeThisDevice() {
   const ua = navigator.userAgent

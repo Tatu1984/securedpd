@@ -1,7 +1,9 @@
 'use client'
 
 import * as React from 'react'
-import { Camera, CarFront, ImagePlus, Loader2, ScanFace, X, ShieldCheck, ShieldAlert, ShieldX, Wifi, WifiOff, Send, RotateCcw } from 'lucide-react'
+import { timeS } from '@/securedpd/lib/format'
+import { Webcam } from '@/securedpd/ui/webcam'
+import { Camera, CarFront, ImagePlus, Loader2, ScanFace, X, ShieldCheck, ShieldAlert, ShieldX, Wifi, WifiOff, Send, RotateCcw, Video } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
 // The gate station: the screen at the vehicle gate (POC). It stands in for the gate's ANPR camera and driver
@@ -146,7 +148,7 @@ function Station({ pairing, onUnpair }: { pairing: Pairing; onUnpair: () => void
         </div>
         <div className="ml-auto flex items-center gap-4 text-sm">
           <span className={cn('flex items-center gap-1.5', online ? 'text-emerald-400' : online === false ? 'text-rose-400' : 'text-slate-400')}>{online === false ? <WifiOff className="size-4" /> : <Wifi className="size-4" />}{online ? 'Connected' : online === false ? 'Offline' : 'Connecting…'}</span>
-          <span className="font-mono text-lg tabular-nums">{clock.toLocaleTimeString('en-GB')}</span>
+          <span className="font-mono text-lg tabular-nums">{timeS(clock.toISOString())}</span>
           <button onClick={() => { if (confirm('Unpair this screen? It will need to be paired again from the console.')) onUnpair() }} className="text-xs text-slate-500 hover:text-slate-300">Unpair</button>
         </div>
       </header>
@@ -156,7 +158,7 @@ function Station({ pairing, onUnpair }: { pairing: Pairing; onUnpair: () => void
           <div className="grid gap-4 lg:grid-cols-2">
             <Feed title="ANPR camera" icon={CarFront} slot={plate} onFile={(f) => load('plate', f, f.name)} onClear={() => { setPlate(null); setRes(null) }}
               boxes={res?.plates.filter((p) => p.box).map((p) => ({ x: p.box!.x1, y: p.box!.y1, w: p.box!.x2 - p.box!.x1, h: p.box!.y2 - p.box!.y1, label: `${p.text} ${Math.round(p.confidence * 100)}%` })) ?? []} />
-            <Feed title="Driver camera" icon={ScanFace} slot={driver} onFile={(f) => load('driver', f, f.name)} onClear={() => { setDriver(null); setRes(null) }}
+            <Feed title="Driver camera" webcam icon={ScanFace} slot={driver} onFile={(f) => load('driver', f, f.name)} onClear={() => { setDriver(null); setRes(null) }}
               boxes={res?.face ? [{ ...res.face.box, label: 'Face captured' }] : []} />
           </div>
           <div className="flex items-center gap-3">
@@ -187,14 +189,17 @@ function Station({ pairing, onUnpair }: { pairing: Pairing; onUnpair: () => void
   )
 }
 
-function Feed({ title, icon: Icon, slot, onFile, onClear, boxes }: { title: string; icon: typeof Camera; slot: Slot; onFile: (f: File) => void; onClear: () => void; boxes: (Box & { label: string })[] }) {
+function Feed({ title, icon: Icon, slot, onFile, onClear, boxes, webcam }: { title: string; icon: typeof Camera; slot: Slot; onFile: (f: File) => void; onClear: () => void; boxes: (Box & { label: string })[]; webcam?: boolean }) {
   const input = React.useRef<HTMLInputElement>(null)
   const [dims, setDims] = React.useState<{ w: number; h: number } | null>(null)
+  const [cam, setCam] = React.useState(false)
   return (
     <div className="overflow-hidden rounded-2xl border border-white/10 bg-black">
       <div className="flex items-center justify-between px-3 py-2 text-sm"><span className="flex items-center gap-2 font-medium"><Icon className="size-4 text-slate-400" />{title}</span><span className="flex items-center gap-1.5 text-[11px] text-slate-400"><span className={cn('size-2 rounded-full', slot ? 'bg-red-500' : 'bg-slate-600')} />{slot ? 'CAPTURED' : 'STANDBY'}</span></div>
       <div className="relative aspect-video bg-gradient-to-br from-slate-900 to-black" onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); const f = e.dataTransfer.files?.[0]; if (f) onFile(f) }}>
-        {slot ? (
+        {cam ? (
+          <Webcam className="absolute inset-0" captureLabel="Capture" onClose={() => setCam(false)} onCapture={(_u, blob) => { setCam(false); onFile(new File([blob], 'Webcam capture.jpg', { type: 'image/jpeg' })) }} />
+        ) : slot ? (
           <>
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={slot.data} alt={title} className="h-full w-full object-contain" onLoad={(e) => setDims({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })} />
@@ -207,7 +212,7 @@ function Feed({ title, icon: Icon, slot, onFile, onClear, boxes }: { title: stri
           </>
         ) : (
           <div className="absolute inset-0 grid place-items-center text-center text-slate-400">
-            <div><Camera className="mx-auto size-9 opacity-60" /><button onClick={() => input.current?.click()} className="mt-3 inline-flex items-center gap-2 rounded-lg bg-white/10 px-3 py-2 text-sm text-slate-100 hover:bg-white/15"><ImagePlus className="size-4" />Upload capture</button><div className="mt-2 text-[11px] text-slate-500">or drop an image here</div></div>
+            <div><Camera className="mx-auto size-9 opacity-60" /><div className="mt-3 flex flex-wrap justify-center gap-2"><button onClick={() => input.current?.click()} className="inline-flex items-center gap-2 rounded-lg bg-white/10 px-3 py-2 text-sm text-slate-100 hover:bg-white/15"><ImagePlus className="size-4" />Upload capture</button>{webcam && <button onClick={() => setCam(true)} className="inline-flex items-center gap-2 rounded-lg bg-orange-600 px-3 py-2 text-sm text-white hover:bg-orange-500"><Video className="size-4" />Live webcam</button>}</div><div className="mt-2 text-[11px] text-slate-500">or drop an image here</div></div>
           </div>
         )}
         <input ref={input} type="file" accept="image/*" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) onFile(f) }} />

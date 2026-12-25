@@ -202,3 +202,10 @@ export function assertCan(roles: Role[], what: string) {
   const a = getActor()
   if (!roles.includes(a.role)) throw new PermissionError(`${what} is not allowed for ${a.title}`)
 }
+
+/** A live face check (door reader, phone app, gate): audited with its scores, approved or refused. */
+export const faceCheck = action('people.faceCheck', function faceCheck(v: { where: string; personId: string | null; ok: boolean; confidence: number; liveness: number; reason: string }) {
+  const e = v.personId ? db().employees.find((x) => x.id === v.personId) : undefined
+  recordAudit({ action: v.ok ? 'FACE_VERIFIED' : 'FACE_REFUSED', entity: { type: 'employee', id: v.personId ?? 'unknown', label: e?.name ?? 'Unknown face' }, reason: `${v.where}: ${v.reason} (match ${Math.round(v.confidence * 100)}%, liveness ${Math.round(v.liveness * 100)}%)`, result: v.ok ? 'success' : 'denied' })
+  return true
+})
