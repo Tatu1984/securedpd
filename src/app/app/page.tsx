@@ -199,13 +199,14 @@ function SignInRequests({ meId, deviceId }: { meId: string; deviceId: string }) 
   React.useEffect(() => {
     let stop = false
     const poll = async () => {
+      if (document.hidden) return // a phone app in a background tab does not poll
       try {
         const r = await apiFetch('/api/v1/device/requests')
         if (r.ok && !stop) setWeb(await r.json())
       } catch { /* offline: try again */ }
     }
     poll()
-    const t = setInterval(poll, 2500)
+    const t = setInterval(poll, 4000)
     return () => { stop = true; clearInterval(t) }
   }, [])
   const answer = async (id: string, approve: boolean, number: number | null) => {

@@ -190,9 +190,25 @@ export function stopLive() {
   if (liveRenew) clearTimeout(liveRenew)
   liveRetry = liveRenew = null
 }
+// A hidden tab (another tab in front, a minimised window) closes its stream after a minute and catches up when it is
+// shown again: an idle browser costs the server nothing.
+let hiddenTimer: ReturnType<typeof setTimeout> | null = null
+let pausedHidden = false
+if (isBrowser && typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      hiddenTimer = setTimeout(() => { if (live) { stopLive(); pausedHidden = true } }, 60_000)
+    } else {
+      if (hiddenTimer) clearTimeout(hiddenTimer)
+      hiddenTimer = null
+      if (pausedHidden) { pausedHidden = false; useStore.getState().refresh().catch(() => {}) }
+    }
+  })
+}
 /** Opens the live stream; changes arrive as they happen. Reconnects on errors; polling remains as a fallback. */
 export async function startLive() {
   if (!isBrowser || live || typeof EventSource === 'undefined') return
+  if (typeof document !== 'undefined' && document.hidden) { pausedHidden = true; return }
   const s = useStore.getState()
   if (!s.signedIn || !s.db || s.ipBlocked) return
   let token: string | null = null
